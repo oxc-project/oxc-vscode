@@ -36,6 +36,7 @@ suiteSetup(async () => {
 
 teardown(async () => {
   await workspace.getConfiguration("oxc").update("fixKind", undefined);
+  await workspace.getConfiguration("oxc").update("lint.quiet", undefined);
   await workspace.getConfiguration("oxc").update("tsConfigPath", undefined);
   await workspace.getConfiguration("oxc").update("typeAware", undefined);
   await workspace.getConfiguration("oxc").update("fmt.experimental", undefined);
@@ -298,5 +299,33 @@ suite("E2E Server Linter", () => {
 
     const secondDiagnostics = await getDiagnostics("debugger.js");
     strictEqual(secondDiagnostics.length, 0);
+  });
+
+  test("oxc.lint.quiet ignores warnings and keeps errors", async () => {
+    await loadFixture("nested_config");
+    const rootFileUri = Uri.joinPath(fixturesWorkspaceUri(), "fixtures", "index.ts");
+    const initialRootDiagnostics = await getDiagnosticsWithoutClose("index.ts", undefined, 500);
+    strictEqual(initialRootDiagnostics.length, 1);
+    strictEqual(initialRootDiagnostics[0].severity, DiagnosticSeverity.Warning);
+
+    await workspace.getConfiguration("oxc").update("lint.quiet", true);
+    await workspace.saveAll();
+    await sleep(500);
+
+    // Verify open editor diagnostics refreshed in-place without closing/reopening
+    const quietOpenRootDiagnostics = languages.getDiagnostics(rootFileUri);
+    strictEqual(quietOpenRootDiagnostics.length, 0);
+
+    const quietNestedDiagnostics = await getDiagnostics("folder/index.ts", undefined, 500);
+    strictEqual(quietNestedDiagnostics.length, 1);
+    strictEqual(quietNestedDiagnostics[0].severity, DiagnosticSeverity.Error);
+
+    await workspace.getConfiguration("oxc").update("lint.quiet", false);
+    await workspace.saveAll();
+    await sleep(500);
+
+    const restoredRootDiagnostics = await getDiagnostics("index.ts", undefined, 500);
+    strictEqual(restoredRootDiagnostics.length, 1);
+    strictEqual(restoredRootDiagnostics[0].severity, DiagnosticSeverity.Warning);
   });
 });

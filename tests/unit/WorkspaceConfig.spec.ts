@@ -8,6 +8,7 @@ import { WORKSPACE_FOLDER } from "../test-helpers.js";
 
 const keys = [
   "lint.run",
+  "lint.quiet",
   "configPath",
   "tsConfigPath",
   "unusedDisableDirectives",
@@ -68,6 +69,7 @@ suite("WorkspaceConfig", () => {
   test("default values on initialization", () => {
     const config = new WorkspaceConfig(WORKSPACE_FOLDER);
     strictEqual(config.runTrigger, "onType");
+    strictEqual(config.quiet, false);
     strictEqual(config.configPath, null);
     strictEqual(config.tsConfigPath, null);
     strictEqual(config.unusedDisableDirectives, null);
@@ -95,6 +97,7 @@ suite("WorkspaceConfig", () => {
 
     await Promise.all([
       config.updateRunTrigger(DiagnosticPullMode.onSave),
+      config.updateQuiet(true),
       config.updateConfigPath("./somewhere"),
       config.updateTsConfigPath("./tsconfig.json"),
       config.updateUnusedDisableDirectives("deny"),
@@ -109,6 +112,7 @@ suite("WorkspaceConfig", () => {
     const wsConfig = workspace.getConfiguration("oxc", WORKSPACE_FOLDER);
 
     strictEqual(wsConfig.get("lint.run"), "onSave");
+    strictEqual(wsConfig.get("lint.quiet"), true);
     strictEqual(wsConfig.get("configPath"), "./somewhere");
     strictEqual(wsConfig.get("tsConfigPath"), "./tsconfig.json");
     strictEqual(wsConfig.get("unusedDisableDirectives"), "deny");
@@ -125,11 +129,28 @@ suite("WorkspaceConfig", () => {
     strictEqual(wsConfig.get("fmt.disableNestedConfig"), true);
   });
 
+  test("effectsConfigChange detects lint.quiet changes", async () => {
+    const config = new WorkspaceConfig(WORKSPACE_FOLDER);
+    const wsConfig = workspace.getConfiguration("oxc", WORKSPACE_FOLDER);
+
+    const promise = new Promise<void>((resolve) => {
+      const disposer = workspace.onDidChangeConfiguration((event) => {
+        strictEqual(config.effectsConfigChange(event), true);
+        disposer.dispose();
+        resolve();
+      });
+    });
+
+    await wsConfig.update("lint.quiet", true, ConfigurationTarget.WorkspaceFolder);
+    await promise;
+  });
+
   test("toOxlintConfig method", async () => {
     const config = new WorkspaceConfig(WORKSPACE_FOLDER);
 
     const oxlintConfig = config.toOxlintConfig();
     strictEqual(oxlintConfig.run, "onType");
+    strictEqual("quiet" in oxlintConfig, false);
     strictEqual(oxlintConfig.configPath, undefined);
     strictEqual(oxlintConfig.tsConfigPath, undefined);
     strictEqual(oxlintConfig.unusedDisableDirectives, undefined);
@@ -140,6 +161,7 @@ suite("WorkspaceConfig", () => {
 
     await Promise.all([
       config.updateRunTrigger(DiagnosticPullMode.onSave),
+      config.updateQuiet(true),
       config.updateConfigPath("./somewhere"),
       config.updateTsConfigPath("./tsconfig.json"),
       config.updateUnusedDisableDirectives("deny"),
@@ -153,6 +175,7 @@ suite("WorkspaceConfig", () => {
     const oxlintConfigUpdated = config.toOxlintConfig();
 
     strictEqual(oxlintConfigUpdated.run, "onSave");
+    strictEqual("quiet" in oxlintConfigUpdated, false);
     strictEqual(oxlintConfigUpdated.configPath, "./somewhere");
     strictEqual(oxlintConfigUpdated.tsConfigPath, "./tsconfig.json");
     strictEqual(oxlintConfigUpdated.unusedDisableDirectives, "deny");
