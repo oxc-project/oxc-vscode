@@ -1,7 +1,15 @@
-import { strictEqual } from "assert";
-import { CodeActionKind, CodeActionTriggerKind, Diagnostic, Position, Range } from "vscode";
+import { deepStrictEqual, strictEqual } from "assert";
+import {
+  CodeActionKind,
+  CodeActionTriggerKind,
+  Diagnostic,
+  DiagnosticSeverity,
+  Position,
+  Range,
+} from "vscode";
 import type { CodeActionContext } from "vscode";
 import {
+  filterDiagnostics,
   shouldCodeActionsOnSaveRequestOxlint,
   shouldRequestOxlintCodeActions,
 } from "../../client/tools/linter.js";
@@ -22,8 +30,11 @@ function codeActionContext(
   };
 }
 
-function diagnostic(): Diagnostic {
-  return new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "test");
+function diagnostic(
+  severity: DiagnosticSeverity = DiagnosticSeverity.Error,
+  message = "test",
+): Diagnostic {
+  return new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), message, severity);
 }
 
 suite("linter code actions on save settings", () => {
@@ -235,5 +246,42 @@ suite("linter code action routing", () => {
       ),
       true,
     );
+  });
+});
+
+suite("linter quiet diagnostics filtering", () => {
+  test("keeps all diagnostic severities when quiet is false", () => {
+    const diagnostics = [
+      diagnostic(DiagnosticSeverity.Error, "error"),
+      diagnostic(DiagnosticSeverity.Warning, "warning"),
+      diagnostic(DiagnosticSeverity.Information, "info"),
+      diagnostic(DiagnosticSeverity.Hint, "hint"),
+    ];
+
+    deepStrictEqual(filterDiagnostics(diagnostics, false), diagnostics);
+  });
+
+  test("keeps only error diagnostics when quiet is true", () => {
+    const errorDiag = diagnostic(DiagnosticSeverity.Error, "error");
+    const secondErrorDiag = diagnostic(DiagnosticSeverity.Error, "second error");
+    const diagnostics = [
+      diagnostic(DiagnosticSeverity.Warning, "warning"),
+      errorDiag,
+      diagnostic(DiagnosticSeverity.Information, "info"),
+      diagnostic(DiagnosticSeverity.Hint, "hint"),
+      secondErrorDiag,
+    ];
+
+    deepStrictEqual(filterDiagnostics(diagnostics, true), [errorDiag, secondErrorDiag]);
+  });
+
+  test("returns empty array when quiet is true and no errors exist", () => {
+    const diagnostics = [
+      diagnostic(DiagnosticSeverity.Warning, "warning"),
+      diagnostic(DiagnosticSeverity.Information, "info"),
+      diagnostic(DiagnosticSeverity.Hint, "hint"),
+    ];
+
+    deepStrictEqual(filterDiagnostics(diagnostics, true), []);
   });
 });

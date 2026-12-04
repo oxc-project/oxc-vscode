@@ -123,6 +123,12 @@
           "default": "onType",
           "markdownDescription": "Run the linter on save (onSave) or on type (onType)"
         },
+        "oxc.lint.quiet": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Ignore non-error diagnostics (warnings, info, and hints) and report only errors."
+        },
         "oxc.enable.oxlint": {
           "type": "boolean",
           "default": true,

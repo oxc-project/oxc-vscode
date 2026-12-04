@@ -126,6 +126,22 @@ export class ConfigService implements IDisposable {
     return workspaceConfig?.shouldRequestDiagnostics(diagnosticPullMode) ?? false;
   }
 
+  public isQuiet(textDocumentUri: Uri): boolean {
+    const ws = workspace.getWorkspaceFolder(textDocumentUri);
+    if (ws) {
+      const workspaceConfig = this.getWorkspaceConfig(ws.uri);
+      if (workspaceConfig) {
+        return workspaceConfig.quiet;
+      }
+    }
+
+    return (
+      workspace
+        .getConfiguration(ConfigService.namespace, textDocumentUri)
+        .get<boolean>("lint.quiet") ?? false
+    );
+  }
+
   private async searchBinaryPath(
     settingsBinary: string | undefined,
     defaultBinaryName: string,

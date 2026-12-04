@@ -130,6 +130,7 @@ export class WorkspaceConfig {
   private _configPath: string | null = null;
   private _tsConfigPath: string | null = null;
   private _runTrigger: DiagnosticPullMode = DiagnosticPullMode.onType;
+  private _quiet: boolean = false;
   private _unusedDisableDirectives: UnusedDisableDirectives | null = null;
   private _typeAware: boolean | null = null;
   private _disableNestedConfig: boolean = false;
@@ -165,6 +166,7 @@ export class WorkspaceConfig {
 
     this._runTrigger =
       this.configuration.get<DiagnosticPullMode>("lint.run") || DiagnosticPullMode.onType;
+    this._quiet = this.configuration.get<boolean>("lint.quiet") ?? false;
     this._configPath = this.getResolvedPathSetting("configPath");
     this._tsConfigPath = this.getResolvedPathSetting("tsConfigPath");
     this._unusedDisableDirectives =
@@ -231,6 +233,9 @@ export class WorkspaceConfig {
     if (event.affectsConfiguration(`${ConfigService.namespace}.lint.run`, this.workspace)) {
       return true;
     }
+    if (event.affectsConfiguration(`${ConfigService.namespace}.lint.quiet`, this.workspace)) {
+      return true;
+    }
     if (
       event.affectsConfiguration(
         `${ConfigService.namespace}.unusedDisableDirectives`,
@@ -284,6 +289,15 @@ export class WorkspaceConfig {
   updateRunTrigger(value: DiagnosticPullMode): PromiseLike<void> {
     this._runTrigger = value;
     return this.configuration.update("lint.run", value, ConfigurationTarget.WorkspaceFolder);
+  }
+
+  get quiet(): boolean {
+    return this._quiet;
+  }
+
+  updateQuiet(value: boolean): PromiseLike<void> {
+    this._quiet = value;
+    return this.configuration.update("lint.quiet", value, ConfigurationTarget.WorkspaceFolder);
   }
 
   get configPath(): string | null {

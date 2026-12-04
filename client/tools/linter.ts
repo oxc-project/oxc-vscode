@@ -5,15 +5,17 @@ import {
   CodeActionTriggerKind,
   commands,
   ConfigurationChangeEvent,
+  DiagnosticSeverity,
   LogOutputChannel,
   Uri,
   window,
   workspace,
 } from "vscode";
-import type { CodeActionContext, TextDocument } from "vscode";
+import type { CodeActionContext, Diagnostic, TextDocument } from "vscode";
 
 import {
   ConfigurationParams,
+  DocumentDiagnosticRequest,
   ExecuteCommandRequest,
   ShowMessageNotification,
 } from "vscode-languageclient";
@@ -137,6 +139,33 @@ export function shouldRequestOxlintCodeActions(
   return true;
 }
 
+function augmentDiagnostics(diagnostics: Diagnostic[]): void {
+  const filenameCaseNotice =
+    "\nYou may need to close the file and restart VSCode after renaming a file by only casing.";
+  for (const diag of diagnostics) {
+    // https://github.com/oxc-project/oxc/issues/12404
+    if (
+      typeof diag.code === "object" &&
+      // old diagnostic code since oxlint v1.63.0, but respect the js plugin version too
+      (diag.code?.value === "eslint-plugin-unicorn(filename-case)" ||
+        // new diagnostic code since oxlint v1.63.0
+        diag.code?.value === "unicorn(filename-case)") &&
+      !diag.message.endsWith(filenameCaseNotice)
+    ) {
+      diag.message += filenameCaseNotice;
+    }
+  }
+}
+
+/** Filters diagnostics when `oxc.lint.quiet` is enabled, keeping only errors. */
+export function filterDiagnostics(diagnostics: Diagnostic[], quiet: boolean): Diagnostic[] {
+  if (!quiet) {
+    return diagnostics;
+  }
+
+  return diagnostics.filter((diag) => diag.severity === DiagnosticSeverity.Error);
+}
+
 export default class LinterTool implements ToolInterface {
   // Global flag to check if the user allows us to start the server.
   // When `oxc.requireConfig` is `true`, make sure one `.oxlintrc.json` file is present.
@@ -146,6 +175,10 @@ export default class LinterTool implements ToolInterface {
   private client: LanguageClient | undefined;
 
   private disposeResources: (() => Promise<void>) | undefined;
+
+  // Latest unfiltered diagnostics received via push (`textDocument/publishDiagnostics`)
+  // so toggling `oxc.lint.quiet` can re-filter push diagnostics immediately.
+  private readonly rawPushDiagnostics = new Map<string, { uri: Uri; diagnostics: Diagnostic[] }>();
 
   // Command disposables (registered once at construction)
   private readonly restartCommand: { dispose: () => void };
@@ -305,21 +338,40 @@ export default class LinterTool implements ToolInterface {
 
           return next(document, range, context, token);
         },
-        handleDiagnostics: (uri, diagnostics, next) => {
-          for (const diag of diagnostics) {
-            // https://github.com/oxc-project/oxc/issues/12404
-            if (
-              typeof diag.code === "object" &&
-              // old diagnostic code since oxlint v1.63.0, but respect the js plugin version too
-              (diag.code?.value === "eslint-plugin-unicorn(filename-case)" ||
-                // new diagnostic code since oxlint v1.63.0
-                diag.code?.value === "unicorn(filename-case)")
-            ) {
-              diag.message +=
-                "\nYou may need to close the file and restart VSCode after renaming a file by only casing.";
+        provideDiagnostics: async (uriOrDoc, previousResultId, token, next) => {
+          const report = await next(uriOrDoc, previousResultId, token);
+          if (!report) {
+            return report;
+          }
+
+          if ("items" in report) {
+            const uri = uriOrDoc instanceof Uri ? uriOrDoc : uriOrDoc.uri;
+            augmentDiagnostics(report.items);
+            report.items = filterDiagnostics(report.items, this.configService.isQuiet(uri));
+          }
+
+          if (report.relatedDocuments) {
+            for (const [relatedUri, relatedReport] of Object.entries(report.relatedDocuments)) {
+              if ("items" in relatedReport) {
+                augmentDiagnostics(relatedReport.items);
+                relatedReport.items = filterDiagnostics(
+                  relatedReport.items,
+                  this.configService.isQuiet(Uri.parse(relatedUri)),
+                );
+              }
             }
           }
-          next(uri, diagnostics);
+
+          return report;
+        },
+        handleDiagnostics: (uri, diagnostics, next) => {
+          augmentDiagnostics(diagnostics);
+          if (diagnostics.length === 0) {
+            this.rawPushDiagnostics.delete(uri.toString());
+          } else {
+            this.rawPushDiagnostics.set(uri.toString(), { uri, diagnostics });
+          }
+          next(uri, filterDiagnostics(diagnostics, this.configService.isQuiet(uri)));
         },
         workspace: {
           configuration: (params: ConfigurationParams) => {
@@ -352,6 +404,7 @@ export default class LinterTool implements ToolInterface {
 
     const onDeleteFilesDispose = workspace.onDidDeleteFiles((event) => {
       for (const fileUri of event.files) {
+        this.rawPushDiagnostics.delete(fileUri.toString());
         this.client?.diagnostics?.delete(fileUri);
       }
     });
@@ -387,6 +440,7 @@ export default class LinterTool implements ToolInterface {
     }
     await this.disposeResources?.();
     this.disposeResources = undefined;
+    this.rawPushDiagnostics.clear();
     this.client = undefined;
   }
 
@@ -440,11 +494,35 @@ export default class LinterTool implements ToolInterface {
         settings: this.configService.oxlintServerConfig,
       });
     }
+
+    if (
+      event.affectsConfiguration(`${ConfigService.namespace}.lint.quiet`) &&
+      this.client.isRunning()
+    ) {
+      this.refreshDiagnostics();
+    }
   }
 
   /**
    * ------- Helpers -------
    */
+
+  private refreshDiagnostics(): void {
+    if (!this.client?.isRunning()) {
+      return;
+    }
+
+    this.client.getFeature(DocumentDiagnosticRequest.method).refresh();
+
+    if (this.client.diagnostics) {
+      for (const { uri, diagnostics } of this.rawPushDiagnostics.values()) {
+        this.client.diagnostics.set(
+          uri,
+          filterDiagnostics(diagnostics, this.configService.isQuiet(uri)),
+        );
+      }
+    }
+  }
 
   /**
    * Get the status bar state based on whether oxc is enabled and allowed to start.

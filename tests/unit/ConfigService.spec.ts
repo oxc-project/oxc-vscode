@@ -1,7 +1,7 @@
 import { deepStrictEqual, notStrictEqual, strictEqual } from "assert";
-import { workspace } from "vscode";
+import { ConfigurationTarget, Uri, workspace } from "vscode";
 import { ConfigService } from "../../client/ConfigService.js";
-import { WORKSPACE_FOLDER } from "../test-helpers.js";
+import { WORKSPACE_FOLDER, WORKSPACE_SECOND_FOLDER } from "../test-helpers.js";
 import { resolve, sep } from "node:path";
 
 const conf = workspace.getConfiguration("oxc");
@@ -301,6 +301,50 @@ suite("ConfigService", () => {
       strictEqual(relativeServer?.path, `${workspace_path}\\relative\\oxlint`);
 
       await deleteWorkspaceFolderFileUri("./relative/oxlint");
+    });
+  });
+
+  suite("isQuiet", () => {
+    const resetQuietConfig = async () => {
+      await conf.update("lint.quiet", undefined);
+      await workspace
+        .getConfiguration("oxc", WORKSPACE_FOLDER)
+        .update("lint.quiet", undefined, ConfigurationTarget.WorkspaceFolder);
+      if (WORKSPACE_SECOND_FOLDER) {
+        await workspace
+          .getConfiguration("oxc", WORKSPACE_SECOND_FOLDER)
+          .update("lint.quiet", undefined, ConfigurationTarget.WorkspaceFolder);
+      }
+    };
+
+    setup(async () => {
+      await resetQuietConfig();
+    });
+
+    teardown(async () => {
+      await resetQuietConfig();
+    });
+
+    test("defaults to false and respects per-workspace folder configuration", async () => {
+      const service = new ConfigService();
+      try {
+        const firstFileUri = Uri.joinPath(WORKSPACE_FOLDER.uri, "index.ts");
+        strictEqual(service.isQuiet(firstFileUri), false);
+
+        await workspace
+          .getConfiguration("oxc", WORKSPACE_FOLDER)
+          .update("lint.quiet", true, ConfigurationTarget.WorkspaceFolder);
+        service.getWorkspaceConfig(WORKSPACE_FOLDER.uri)?.refresh();
+
+        strictEqual(service.isQuiet(firstFileUri), true);
+
+        if (WORKSPACE_SECOND_FOLDER) {
+          const secondFileUri = Uri.joinPath(WORKSPACE_SECOND_FOLDER.uri, "index.ts");
+          strictEqual(service.isQuiet(secondFileUri), false);
+        }
+      } finally {
+        service.dispose();
+      }
     });
   });
 });
