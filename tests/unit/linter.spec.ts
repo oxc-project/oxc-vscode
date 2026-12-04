@@ -1,7 +1,21 @@
-import { strictEqual } from "assert";
-import { CodeActionKind, CodeActionTriggerKind, Diagnostic, Position, Range } from "vscode";
-import type { CodeActionContext } from "vscode";
+import { deepStrictEqual, notStrictEqual, strictEqual } from "assert";
 import {
+  CodeActionKind,
+  CodeActionTriggerKind,
+  Diagnostic,
+  DiagnosticRelatedInformation,
+  DiagnosticSeverity,
+  DiagnosticTag,
+  Location,
+  Position,
+  Range,
+  Uri,
+} from "vscode";
+import type { CodeActionContext, TextLine } from "vscode";
+import { uinteger } from "vscode-languageclient";
+import {
+  shortenDiagnosticRange,
+  shortenDiagnostics,
   shouldCodeActionsOnSaveRequestOxlint,
   shouldRequestOxlintCodeActions,
 } from "../../client/tools/linter.js";
@@ -24,6 +38,25 @@ function codeActionContext(
 
 function diagnostic(): Diagnostic {
   return new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "test");
+}
+
+function createFakeDocument(lines: string[]) {
+  return {
+    lineCount: lines.length,
+    lineAt(lineOrPos: number | Position): TextLine {
+      const line = typeof lineOrPos === "number" ? lineOrPos : lineOrPos.line;
+      const text = lines[line] ?? "";
+      const range = new Range(new Position(line, 0), new Position(line, text.length));
+      return {
+        lineNumber: line,
+        text,
+        range,
+        rangeIncludingLineBreak: range,
+        firstNonWhitespaceCharacterIndex: 0,
+        isEmptyOrWhitespace: text.trim().length === 0,
+      };
+    },
+  };
 }
 
 suite("linter code actions on save settings", () => {
@@ -235,5 +268,105 @@ suite("linter code action routing", () => {
       ),
       true,
     );
+  });
+});
+
+suite("linter shortenDiagnostics", () => {
+  test("returns single-line diagnostics unchanged", () => {
+    const doc = createFakeDocument(["const x = 1;"]);
+    const singleLine = new Diagnostic(
+      new Range(new Position(0, 6), new Position(0, 7)),
+      "unused variable",
+      DiagnosticSeverity.Warning,
+    );
+
+    const shortened = shortenDiagnosticRange(singleLine, doc);
+    strictEqual(shortened, singleLine);
+    strictEqual(shortened.range.start.line, 0);
+    strictEqual(shortened.range.start.character, 6);
+    strictEqual(shortened.range.end.line, 0);
+    strictEqual(shortened.range.end.character, 7);
+  });
+
+  test("shortens multi-line diagnostics to end of start line without mutating original", () => {
+    const doc = createFakeDocument(["let x = 0;", "if ((x =", "  1)) {", "  console.log(x);", "}"]);
+    const originalRange = new Range(new Position(1, 4), new Position(2, 4));
+    const multiLine = new Diagnostic(
+      originalRange,
+      "Unexpected constant condition",
+      DiagnosticSeverity.Warning,
+    );
+
+    const [shortened] = shortenDiagnostics([multiLine], doc);
+    notStrictEqual(shortened, multiLine);
+    strictEqual(shortened.range.start.line, 1);
+    strictEqual(shortened.range.start.character, 4);
+    strictEqual(shortened.range.end.line, 1);
+    strictEqual(shortened.range.end.character, 8);
+
+    // Original diagnostic must remain untouched
+    strictEqual(multiLine.range.start.line, 1);
+    strictEqual(multiLine.range.start.character, 4);
+    strictEqual(multiLine.range.end.line, 2);
+    strictEqual(multiLine.range.end.character, 4);
+  });
+
+  test("falls back to uinteger.MAX_VALUE when document is unavailable or out of bounds", () => {
+    const multiLine = new Diagnostic(
+      new Range(new Position(3, 2), new Position(5, 10)),
+      "multi-line problem",
+    );
+
+    const withoutDoc = shortenDiagnosticRange(multiLine);
+    strictEqual(withoutDoc.range.start.line, 3);
+    strictEqual(withoutDoc.range.start.character, 2);
+    strictEqual(withoutDoc.range.end.line, 3);
+    strictEqual(withoutDoc.range.end.character, uinteger.MAX_VALUE);
+
+    const shortDoc = createFakeDocument(["only one line"]);
+    const outOfBounds = shortenDiagnosticRange(multiLine, shortDoc);
+    strictEqual(outOfBounds.range.end.line, 3);
+    strictEqual(outOfBounds.range.end.character, uinteger.MAX_VALUE);
+  });
+
+  test("preserves diagnostic metadata and subclass fields", () => {
+    class CustomProtocolDiagnostic extends Diagnostic {
+      data: unknown;
+      constructor(range: Range, message: string, severity: DiagnosticSeverity, data: unknown) {
+        super(range, message, severity);
+        this.data = data;
+      }
+    }
+
+    const doc = createFakeDocument(["function foo() {", "  return 1;", "}"]);
+    const targetUri = Uri.parse("https://oxc.rs/docs/guide/usage/linter/rules.html");
+    const relatedUri = Uri.file("/tmp/example.ts");
+    const original = new CustomProtocolDiagnostic(
+      new Range(new Position(0, 0), new Position(2, 1)),
+      "rule message",
+      DiagnosticSeverity.Error,
+      { ruleId: "test-rule" },
+    );
+    original.code = { value: "eslint(test-rule)", target: targetUri };
+    original.source = "oxc";
+    original.tags = [DiagnosticTag.Unnecessary];
+    original.relatedInformation = [
+      new DiagnosticRelatedInformation(
+        new Location(relatedUri, new Range(new Position(0, 0), new Position(0, 5))),
+        "related span",
+      ),
+    ];
+
+    const shortened = shortenDiagnosticRange(original, doc);
+    strictEqual(shortened instanceof CustomProtocolDiagnostic, true);
+    strictEqual(shortened.message, "rule message");
+    strictEqual(shortened.severity, DiagnosticSeverity.Error);
+    strictEqual(shortened.source, "oxc");
+    deepStrictEqual(shortened.code, { value: "eslint(test-rule)", target: targetUri });
+    deepStrictEqual(shortened.tags, [DiagnosticTag.Unnecessary]);
+    strictEqual(shortened.relatedInformation?.length, 1);
+    deepStrictEqual((shortened as CustomProtocolDiagnostic).data, { ruleId: "test-rule" });
+    strictEqual(shortened.range.end.line, 0);
+    strictEqual(shortened.range.end.character, 16);
   });
 });

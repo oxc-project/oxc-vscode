@@ -1,5 +1,5 @@
 import { deepStrictEqual, notStrictEqual, strictEqual } from "assert";
-import { workspace } from "vscode";
+import { ConfigurationTarget, Uri, workspace } from "vscode";
 import { ConfigService } from "../../client/ConfigService.js";
 import { WORKSPACE_FOLDER } from "../test-helpers.js";
 import { resolve, sep } from "node:path";
@@ -9,15 +9,33 @@ const ENV_VARIABLE = "OXC_TEST_SETTINGS_BINARY";
 
 suite("ConfigService", () => {
   setup(async () => {
-    const keys = ["path.server", "path.oxlint", "path.oxfmt", "path.tsgolint"];
+    const keys = [
+      "path.server",
+      "path.oxlint",
+      "path.oxfmt",
+      "path.tsgolint",
+      "lint.shortenToSingleLine",
+    ];
 
     await Promise.all(keys.map((key) => conf.update(key, undefined)));
+    await workspace
+      .getConfiguration("oxc", WORKSPACE_FOLDER)
+      .update("lint.shortenToSingleLine", undefined, ConfigurationTarget.WorkspaceFolder);
   });
 
   teardown(async () => {
-    const keys = ["path.server", "path.oxlint", "path.oxfmt", "path.tsgolint"];
+    const keys = [
+      "path.server",
+      "path.oxlint",
+      "path.oxfmt",
+      "path.tsgolint",
+      "lint.shortenToSingleLine",
+    ];
 
     await Promise.all(keys.map((key) => conf.update(key, undefined)));
+    await workspace
+      .getConfiguration("oxc", WORKSPACE_FOLDER)
+      .update("lint.shortenToSingleLine", undefined, ConfigurationTarget.WorkspaceFolder);
     delete process.env[ENV_VARIABLE];
   });
 
@@ -44,6 +62,21 @@ suite("ConfigService", () => {
 
     await workspace.fs.delete(folder.uri.with({ path }));
   };
+
+  suite("shouldShortenToSingleLine", () => {
+    test("returns false by default and updates when workspace setting changes", async () => {
+      const service = new ConfigService();
+      try {
+        const docUri = Uri.joinPath(WORKSPACE_FOLDER.uri, "index.ts");
+        strictEqual(service.shouldShortenToSingleLine(docUri), false);
+
+        await service.getWorkspaceConfig(WORKSPACE_FOLDER.uri)!.updateShortenToSingleLine(true);
+        strictEqual(service.shouldShortenToSingleLine(docUri), true);
+      } finally {
+        service.dispose();
+      }
+    });
+  });
 
   suite("getOxfmtServerBinPath", () => {
     test("falls back to node resolving when server path is not set", async () => {

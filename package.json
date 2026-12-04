@@ -123,6 +123,12 @@
           "default": "onType",
           "markdownDescription": "Run the linter on save (onSave) or on type (onType)"
         },
+        "oxc.lint.shortenToSingleLine": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Shortens the text spans of underlined problems to their first related line."
+        },
         "oxc.enable.oxlint": {
           "type": "boolean",
           "default": true,

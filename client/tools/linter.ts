@@ -5,7 +5,10 @@ import {
   CodeActionTriggerKind,
   commands,
   ConfigurationChangeEvent,
+  Diagnostic,
   LogOutputChannel,
+  Position,
+  Range,
   Uri,
   window,
   workspace,
@@ -14,8 +17,11 @@ import type { CodeActionContext, TextDocument } from "vscode";
 
 import {
   ConfigurationParams,
+  DocumentDiagnosticRequest,
   ExecuteCommandRequest,
   ShowMessageNotification,
+  uinteger,
+  vsdiag,
 } from "vscode-languageclient";
 
 import {
@@ -137,6 +143,72 @@ export function shouldRequestOxlintCodeActions(
   return true;
 }
 
+type LineAwareDocument = Pick<TextDocument, "lineAt" | "lineCount">;
+
+function cloneDiagnostic<K extends keyof Diagnostic>(
+  diagnostic: Diagnostic,
+  overrides: Pick<Diagnostic, K>,
+): Diagnostic {
+  const clone = Object.create(
+    Object.getPrototypeOf(diagnostic),
+    Object.getOwnPropertyDescriptors(diagnostic),
+  ) as Diagnostic;
+  return Object.assign(clone, overrides);
+}
+
+/** Shortens a multi-line diagnostic range to the end of its starting line without mutating the original diagnostic. */
+export function shortenDiagnosticRange(
+  diagnostic: Diagnostic,
+  document?: LineAwareDocument,
+): Diagnostic {
+  const { start, end } = diagnostic.range;
+  if (start.line === end.line) {
+    return diagnostic;
+  }
+
+  const endCharacter =
+    document !== undefined && start.line < document.lineCount
+      ? Math.max(start.character, document.lineAt(start.line).range.end.character)
+      : uinteger.MAX_VALUE;
+
+  return cloneDiagnostic(diagnostic, {
+    range: new Range(start, new Position(start.line, endCharacter)),
+  });
+}
+
+/** Shortens multi-line diagnostic ranges to their starting line. */
+export function shortenDiagnostics(
+  diagnostics: readonly Diagnostic[],
+  document?: LineAwareDocument,
+): Diagnostic[] {
+  return diagnostics.map((diagnostic) => shortenDiagnosticRange(diagnostic, document));
+}
+
+function appendFilenameCaseNotice(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  return diagnostics.map((diag) => {
+    // https://github.com/oxc-project/oxc/issues/12404
+    if (
+      typeof diag.code === "object" &&
+      // old diagnostic code since oxlint v1.63.0, but respect the js plugin version too
+      (diag.code?.value === "eslint-plugin-unicorn(filename-case)" ||
+        // new diagnostic code since oxlint v1.63.0
+        diag.code?.value === "unicorn(filename-case)")
+    ) {
+      return cloneDiagnostic(diag, {
+        message:
+          diag.message +
+          "\nYou may need to close the file and restart VSCode after renaming a file by only casing.",
+      });
+    }
+    return diag;
+  });
+}
+
+function findOpenTextDocument(uri: Uri): TextDocument | undefined {
+  const targetUri = uri.toString();
+  return workspace.textDocuments.find((doc) => doc.uri.toString() === targetUri);
+}
+
 export default class LinterTool implements ToolInterface {
   // Global flag to check if the user allows us to start the server.
   // When `oxc.requireConfig` is `true`, make sure one `.oxlintrc.json` file is present.
@@ -146,6 +218,15 @@ export default class LinterTool implements ToolInterface {
   private client: LanguageClient | undefined;
 
   private disposeResources: (() => Promise<void>) | undefined;
+
+  // Cached unshortened push-mode diagnostics per document URI so toggling
+  // `oxc.lint.shortenToSingleLine` can immediately update push diagnostics.
+  private readonly pushDiagnosticsCache: Map<string, { uri: Uri; diagnostics: Diagnostic[] }> =
+    new Map();
+
+  // Tracks open document URIs that should bypass `previousResultId` on the next
+  // diagnostic pull after `oxc.lint.shortenToSingleLine` changes.
+  private readonly forceFullDiagnosticPullUris: Set<string> = new Set();
 
   // Command disposables (registered once at construction)
   private readonly restartCommand: { dispose: () => void };
@@ -305,21 +386,70 @@ export default class LinterTool implements ToolInterface {
 
           return next(document, range, context, token);
         },
-        handleDiagnostics: (uri, diagnostics, next) => {
-          for (const diag of diagnostics) {
-            // https://github.com/oxc-project/oxc/issues/12404
-            if (
-              typeof diag.code === "object" &&
-              // old diagnostic code since oxlint v1.63.0, but respect the js plugin version too
-              (diag.code?.value === "eslint-plugin-unicorn(filename-case)" ||
-                // new diagnostic code since oxlint v1.63.0
-                diag.code?.value === "unicorn(filename-case)")
-            ) {
-              diag.message +=
-                "\nYou may need to close the file and restart VSCode after renaming a file by only casing.";
-            }
+        provideDiagnostics: async (document, previousResultId, token, next) => {
+          const uri = document instanceof Uri ? document : document.uri;
+          const effectivePreviousResultId = this.forceFullDiagnosticPullUris.delete(uri.toString())
+            ? undefined
+            : previousResultId;
+
+          const report = await next(document, effectivePreviousResultId, token);
+          if (!report) {
+            return report;
           }
-          next(uri, diagnostics);
+
+          const textDocument = document instanceof Uri ? findOpenTextDocument(uri) : document;
+          const formatItems = (targetUri: Uri, items: Diagnostic[], doc?: TextDocument) => {
+            const normalized = appendFilenameCaseNotice(items);
+            return this.configService.shouldShortenToSingleLine(targetUri)
+              ? shortenDiagnostics(normalized, doc)
+              : normalized;
+          };
+
+          let relatedDocuments = report.relatedDocuments;
+          if (relatedDocuments) {
+            const updatedRelated: NonNullable<
+              vsdiag.RelatedFullDocumentDiagnosticReport["relatedDocuments"]
+            > = {};
+            for (const [relatedUriString, relatedReport] of Object.entries(relatedDocuments)) {
+              if (relatedReport.kind === vsdiag.DocumentDiagnosticReportKind.full) {
+                const relatedUri = Uri.parse(relatedUriString);
+                updatedRelated[relatedUriString] = {
+                  ...relatedReport,
+                  items: formatItems(
+                    relatedUri,
+                    relatedReport.items,
+                    findOpenTextDocument(relatedUri),
+                  ),
+                };
+              } else {
+                updatedRelated[relatedUriString] = relatedReport;
+              }
+            }
+            relatedDocuments = updatedRelated;
+          }
+
+          if (report.kind === vsdiag.DocumentDiagnosticReportKind.full) {
+            return {
+              ...report,
+              items: formatItems(uri, report.items, textDocument),
+              ...(relatedDocuments ? { relatedDocuments } : {}),
+            };
+          }
+
+          return relatedDocuments ? { ...report, relatedDocuments } : report;
+        },
+        handleDiagnostics: (uri, diagnostics, next) => {
+          const normalized = appendFilenameCaseNotice(diagnostics);
+          if (normalized.length === 0) {
+            this.pushDiagnosticsCache.delete(uri.toString());
+          } else {
+            this.pushDiagnosticsCache.set(uri.toString(), { uri, diagnostics: normalized });
+          }
+
+          const output = this.configService.shouldShortenToSingleLine(uri)
+            ? shortenDiagnostics(normalized, findOpenTextDocument(uri))
+            : normalized;
+          next(uri, output);
         },
         workspace: {
           configuration: (params: ConfigurationParams) => {
@@ -352,6 +482,7 @@ export default class LinterTool implements ToolInterface {
 
     const onDeleteFilesDispose = workspace.onDidDeleteFiles((event) => {
       for (const fileUri of event.files) {
+        this.pushDiagnosticsCache.delete(fileUri.toString());
         this.client?.diagnostics?.delete(fileUri);
       }
     });
@@ -388,6 +519,8 @@ export default class LinterTool implements ToolInterface {
     await this.disposeResources?.();
     this.disposeResources = undefined;
     this.client = undefined;
+    this.pushDiagnosticsCache.clear();
+    this.forceFullDiagnosticPullUris.clear();
   }
 
   dispose(): void {
@@ -439,6 +572,31 @@ export default class LinterTool implements ToolInterface {
       await this.client.sendNotification("workspace/didChangeConfiguration", {
         settings: this.configService.oxlintServerConfig,
       });
+    }
+
+    if (
+      event.affectsConfiguration(`${ConfigService.namespace}.lint.shortenToSingleLine`) &&
+      this.client.isRunning()
+    ) {
+      this.refreshDiagnostics();
+    }
+  }
+
+  private refreshDiagnostics(): void {
+    if (!this.client) {
+      return;
+    }
+
+    for (const doc of workspace.textDocuments) {
+      this.forceFullDiagnosticPullUris.add(doc.uri.toString());
+    }
+    this.client.getFeature(DocumentDiagnosticRequest.method)?.refresh();
+
+    for (const { uri, diagnostics } of this.pushDiagnosticsCache.values()) {
+      const updated = this.configService.shouldShortenToSingleLine(uri)
+        ? shortenDiagnostics(diagnostics, findOpenTextDocument(uri))
+        : diagnostics;
+      this.client.diagnostics?.set(uri, updated);
     }
   }
 

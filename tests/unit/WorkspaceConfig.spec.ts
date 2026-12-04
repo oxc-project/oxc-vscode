@@ -8,6 +8,7 @@ import { WORKSPACE_FOLDER } from "../test-helpers.js";
 
 const keys = [
   "lint.run",
+  "lint.shortenToSingleLine",
   "configPath",
   "tsConfigPath",
   "unusedDisableDirectives",
@@ -68,6 +69,7 @@ suite("WorkspaceConfig", () => {
   test("default values on initialization", () => {
     const config = new WorkspaceConfig(WORKSPACE_FOLDER);
     strictEqual(config.runTrigger, "onType");
+    strictEqual(config.shortenToSingleLine, false);
     strictEqual(config.configPath, null);
     strictEqual(config.tsConfigPath, null);
     strictEqual(config.unusedDisableDirectives, null);
@@ -95,6 +97,7 @@ suite("WorkspaceConfig", () => {
 
     await Promise.all([
       config.updateRunTrigger(DiagnosticPullMode.onSave),
+      config.updateShortenToSingleLine(true),
       config.updateConfigPath("./somewhere"),
       config.updateTsConfigPath("./tsconfig.json"),
       config.updateUnusedDisableDirectives("deny"),
@@ -109,6 +112,7 @@ suite("WorkspaceConfig", () => {
     const wsConfig = workspace.getConfiguration("oxc", WORKSPACE_FOLDER);
 
     strictEqual(wsConfig.get("lint.run"), "onSave");
+    strictEqual(wsConfig.get("lint.shortenToSingleLine"), true);
     strictEqual(wsConfig.get("configPath"), "./somewhere");
     strictEqual(wsConfig.get("tsConfigPath"), "./tsconfig.json");
     strictEqual(wsConfig.get("unusedDisableDirectives"), "deny");
@@ -123,6 +127,21 @@ suite("WorkspaceConfig", () => {
     );
     strictEqual(wsConfig.get("fmt.configPath"), "./oxfmt.json");
     strictEqual(wsConfig.get("fmt.disableNestedConfig"), true);
+  });
+
+  test("effectsConfigChange detects lint.shortenToSingleLine changes", async () => {
+    const config = new WorkspaceConfig(WORKSPACE_FOLDER);
+
+    const promise = new Promise<void>((resolve) => {
+      const disposer = workspace.onDidChangeConfiguration((event) => {
+        strictEqual(config.effectsConfigChange(event), true);
+        disposer.dispose();
+        resolve();
+      });
+    });
+
+    await updateConfiguration("lint.shortenToSingleLine", true);
+    await promise;
   });
 
   test("toOxlintConfig method", async () => {

@@ -126,6 +126,22 @@ export class ConfigService implements IDisposable {
     return workspaceConfig?.shouldRequestDiagnostics(diagnosticPullMode) ?? false;
   }
 
+  public shouldShortenToSingleLine(textDocumentUri: Uri): boolean {
+    const ws = workspace.getWorkspaceFolder(textDocumentUri);
+    if (ws) {
+      const workspaceConfig = this.getWorkspaceConfig(ws.uri);
+      if (workspaceConfig) {
+        return workspaceConfig.shortenToSingleLine;
+      }
+    }
+
+    return (
+      workspace
+        .getConfiguration(ConfigService.namespace, textDocumentUri)
+        .get<boolean>("lint.shortenToSingleLine") ?? false
+    );
+  }
+
   private async searchBinaryPath(
     settingsBinary: string | undefined,
     defaultBinaryName: string,
