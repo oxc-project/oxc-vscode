@@ -130,6 +130,7 @@ export class WorkspaceConfig {
   private _configPath: string | null = null;
   private _tsConfigPath: string | null = null;
   private _runTrigger: DiagnosticPullMode = DiagnosticPullMode.onType;
+  private _shortenToSingleLine: boolean = false;
   private _unusedDisableDirectives: UnusedDisableDirectives | null = null;
   private _typeAware: boolean | null = null;
   private _disableNestedConfig: boolean = false;
@@ -165,6 +166,8 @@ export class WorkspaceConfig {
 
     this._runTrigger =
       this.configuration.get<DiagnosticPullMode>("lint.run") || DiagnosticPullMode.onType;
+    this._shortenToSingleLine =
+      this.configuration.get<boolean>("lint.shortenToSingleLine") ?? false;
     this._configPath = this.getResolvedPathSetting("configPath");
     this._tsConfigPath = this.getResolvedPathSetting("tsConfigPath");
     this._unusedDisableDirectives =
@@ -233,6 +236,14 @@ export class WorkspaceConfig {
     }
     if (
       event.affectsConfiguration(
+        `${ConfigService.namespace}.lint.shortenToSingleLine`,
+        this.workspace,
+      )
+    ) {
+      return true;
+    }
+    if (
+      event.affectsConfiguration(
         `${ConfigService.namespace}.unusedDisableDirectives`,
         this.workspace,
       )
@@ -284,6 +295,19 @@ export class WorkspaceConfig {
   updateRunTrigger(value: DiagnosticPullMode): PromiseLike<void> {
     this._runTrigger = value;
     return this.configuration.update("lint.run", value, ConfigurationTarget.WorkspaceFolder);
+  }
+
+  get shortenToSingleLine(): boolean {
+    return this._shortenToSingleLine;
+  }
+
+  updateShortenToSingleLine(value: boolean): PromiseLike<void> {
+    this._shortenToSingleLine = value;
+    return this.configuration.update(
+      "lint.shortenToSingleLine",
+      value,
+      ConfigurationTarget.WorkspaceFolder,
+    );
   }
 
   get configPath(): string | null {

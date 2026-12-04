@@ -36,6 +36,7 @@ suiteSetup(async () => {
 
 teardown(async () => {
   await workspace.getConfiguration("oxc").update("fixKind", undefined);
+  await workspace.getConfiguration("oxc").update("lint.shortenToSingleLine", undefined);
   await workspace.getConfiguration("oxc").update("tsConfigPath", undefined);
   await workspace.getConfiguration("oxc").update("typeAware", undefined);
   await workspace.getConfiguration("oxc").update("fmt.experimental", undefined);
@@ -299,4 +300,40 @@ suite("E2E Server Linter", () => {
     const secondDiagnostics = await getDiagnostics("debugger.js");
     strictEqual(secondDiagnostics.length, 0);
   });
+
+  testSingleFolderMode(
+    "oxc.lint.shortenToSingleLine shortens multi-line diagnostics and updates on config change",
+    async () => {
+      await loadFixture("shorten_to_single_line");
+      const initialDiagnostics = await getDiagnosticsWithoutClose("multiline.js", undefined, 500);
+
+      strictEqual(initialDiagnostics.length, 1);
+      strictEqual(initialDiagnostics[0].range.start.line, 1);
+      strictEqual(initialDiagnostics[0].range.start.character, 4);
+      strictEqual(initialDiagnostics[0].range.end.line, 2);
+      strictEqual(initialDiagnostics[0].range.end.character, 4);
+
+      const shortenedChange = waitForDiagnosticChange();
+      await workspace.getConfiguration("oxc").update("lint.shortenToSingleLine", true);
+      await shortenedChange;
+
+      const shortenedDiagnostics = await getDiagnosticsWithoutClose("multiline.js");
+      strictEqual(shortenedDiagnostics.length, 1);
+      strictEqual(shortenedDiagnostics[0].range.start.line, 1);
+      strictEqual(shortenedDiagnostics[0].range.start.character, 4);
+      strictEqual(shortenedDiagnostics[0].range.end.line, 1);
+      strictEqual(shortenedDiagnostics[0].range.end.character, 8);
+
+      const restoredChange = waitForDiagnosticChange();
+      await workspace.getConfiguration("oxc").update("lint.shortenToSingleLine", false);
+      await restoredChange;
+
+      const restoredDiagnostics = await getDiagnostics("multiline.js");
+      strictEqual(restoredDiagnostics.length, 1);
+      strictEqual(restoredDiagnostics[0].range.start.line, 1);
+      strictEqual(restoredDiagnostics[0].range.start.character, 4);
+      strictEqual(restoredDiagnostics[0].range.end.line, 2);
+      strictEqual(restoredDiagnostics[0].range.end.character, 4);
+    },
+  );
 });
