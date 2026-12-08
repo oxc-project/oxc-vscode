@@ -403,16 +403,8 @@
   "packageManager": "pnpm@12.8.1",
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": "limited",
-      "description": "Linting and formatting are disabled until the workspace is trusted.",
-      "restrictedConfigurations": [
-        "oxc.path.server",
-        "oxc.path.oxlint",
-        "oxc.path.oxfmt",
-        "oxc.path.tsgolint",
-        "oxc.path.node",
-        "oxc.useExecPath"
-      ]
+      "supported": false,
+      "description": "The extension requires workspace trust because it loads binaries, configuration files, and plugins from the workspace and executes them."
     }
   },
   "vsce": {
