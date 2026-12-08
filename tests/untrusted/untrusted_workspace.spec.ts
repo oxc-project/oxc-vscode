@@ -19,6 +19,13 @@ const originalIsTrusted = Object.getOwnPropertyDescriptor(workspace, "isTrusted"
 
 async function createFakeBinary(binaryName: string, markerPath: string): Promise<void> {
   const binaryPath = path.join(binDir, binaryName);
+  if (process.platform === "win32") {
+    await writeFile(binaryPath, "", { encoding: "utf8" });
+    const cmdScript = `@echo ran > "${markerPath}"\r\n@exit /b 1\r\n`;
+    await writeFile(`${binaryPath}.cmd`, cmdScript, { encoding: "utf8" });
+    return;
+  }
+
   const script = `#!/bin/sh
 echo ran > "${markerPath}"
 exit 1

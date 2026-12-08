@@ -336,15 +336,6 @@ export default class FormatterTool implements ToolInterface {
   }
 
   async activate(binary?: BinarySearchResult) {
-    // No valid binary found for the formatter.
-    if (!binary) {
-      this.statusBarItemHandler.updateTool("formatter", false, "No valid oxfmt binary found.");
-      this.outputChannel.appendLine(
-        "No valid oxfmt binary found. Formatter will not be activated.",
-      );
-      return Promise.resolve();
-    }
-
     if (!canRunBinaryInCurrentWorkspace()) {
       this.statusBarItemHandler.updateTool(
         "formatter",
@@ -353,6 +344,15 @@ export default class FormatterTool implements ToolInterface {
       );
       this.outputChannel.appendLine(
         "Restricted Mode blocks oxfmt server startup. Formatter will not be activated.",
+      );
+      return Promise.resolve();
+    }
+
+    // No valid binary found for the formatter.
+    if (!binary) {
+      this.statusBarItemHandler.updateTool("formatter", false, "No valid oxfmt binary found.");
+      this.outputChannel.appendLine(
+        "No valid oxfmt binary found. Formatter will not be activated.",
       );
       return Promise.resolve();
     }
@@ -459,6 +459,10 @@ export default class FormatterTool implements ToolInterface {
   }
 
   async onConfigChange(event: ConfigurationChangeEvent): Promise<void> {
+    if (this.client === undefined) {
+      return;
+    }
+
     if (
       event.affectsConfiguration(`${ConfigService.namespace}.enable`) ||
       event.affectsConfiguration(`${ConfigService.namespace}.enable.oxfmt`)
@@ -466,10 +470,6 @@ export default class FormatterTool implements ToolInterface {
       await this.toggleClient(); // update the client state
     }
     this.updateStatusBar();
-
-    if (this.client === undefined) {
-      return;
-    }
 
     // update the initializationOptions for a possible restart
     this.client.clientOptions.initializationOptions = this.configService.formatterServerConfig;

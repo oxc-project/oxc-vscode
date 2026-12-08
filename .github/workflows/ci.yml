@@ -73,6 +73,9 @@ jobs:
       - name: Format Save Tests
         run: xvfb-run -a pnpm run test:format-save
 
+      - name: Untrusted Workspace Tests
+        run: xvfb-run -a pnpm run test:untrusted-workspace
+
   test-windows:
     if: ${{ github.ref_name == 'main' }}
     name: Test (windows)
@@ -107,3 +110,6 @@ jobs:
 
       - name: Format Save Tests
         run: pnpm run test:format-save
+
+      - name: Untrusted Workspace Tests
+        run: pnpm run test:untrusted-workspace

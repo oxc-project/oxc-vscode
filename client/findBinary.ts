@@ -239,7 +239,7 @@ export async function searchGlobalNodeModulesBin(
 
   // try to find shared binary inside `node_modules/.bin` of each workspace folder
   const result = await searchNodeModulesDefaultBinPath(binaryName, globalPaths);
-  if (result && canRunBinaryInCurrentWorkspace()) {
+  if (result) {
     return result;
   }
   // fallback to direct binary lookup via require.resolve
@@ -248,10 +248,7 @@ export async function searchGlobalNodeModulesBin(
       require.resolve(binaryName, { paths: globalPaths }),
       binaryName,
     );
-    const resolved = { path: resolvedPath, loader: "node" } satisfies BinarySearchResult;
-    if (canRunBinaryInCurrentWorkspace()) {
-      return resolved;
-    }
+    return { path: resolvedPath, loader: "node" };
   } catch {}
 }
 
@@ -295,7 +292,7 @@ export async function searchEnvPath(
     }),
   );
 
-  return binary.find((candidate) => candidate !== undefined && canRunBinaryInCurrentWorkspace());
+  return binary.find(Boolean);
 }
 
 /**

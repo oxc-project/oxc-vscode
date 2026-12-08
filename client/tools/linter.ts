@@ -224,12 +224,6 @@ export default class LinterTool implements ToolInterface {
   }
 
   async activate(binary?: BinarySearchResult): Promise<void> {
-    if (!binary) {
-      this.statusBarItemHandler.updateTool("linter", false, "No valid oxlint binary found.");
-      this.outputChannel.appendLine("No valid oxlint binary found. Linter will not be activated.");
-      return Promise.resolve();
-    }
-
     if (!canRunBinaryInCurrentWorkspace()) {
       this.statusBarItemHandler.updateTool(
         "linter",
@@ -239,6 +233,12 @@ export default class LinterTool implements ToolInterface {
       this.outputChannel.appendLine(
         "Restricted Mode blocks oxlint server startup. Linter will not be activated.",
       );
+      return Promise.resolve();
+    }
+
+    if (!binary) {
+      this.statusBarItemHandler.updateTool("linter", false, "No valid oxlint binary found.");
+      this.outputChannel.appendLine("No valid oxlint binary found. Linter will not be activated.");
       return Promise.resolve();
     }
 
@@ -432,6 +432,10 @@ export default class LinterTool implements ToolInterface {
   }
 
   async onConfigChange(event: ConfigurationChangeEvent): Promise<void> {
+    if (this.client === undefined) {
+      return;
+    }
+
     if (
       event.affectsConfiguration(`${ConfigService.namespace}.enable`) ||
       event.affectsConfiguration(`${ConfigService.namespace}.enable.oxlint`)
@@ -439,10 +443,6 @@ export default class LinterTool implements ToolInterface {
       await this.toggleClient(this.configService); // update the client state
     }
     this.updateStatusBar(this.configService.vsCodeConfig.enableOxlint);
-
-    if (this.client === undefined) {
-      return;
-    }
 
     // update the initializationOptions for a possible restart
     this.client.clientOptions.initializationOptions = this.configService.oxlintServerConfig;
