@@ -1,5 +1,12 @@
 import { ok, strictEqual } from "assert";
-import { EventEmitter, LogLevel, type LogOutputChannel, workspace } from "vscode";
+import {
+  commands,
+  Disposable,
+  EventEmitter,
+  LogLevel,
+  type LogOutputChannel,
+  workspace,
+} from "vscode";
 import { ConfigService } from "../../client/ConfigService.js";
 import StatusBarItemHandler from "../../client/StatusBarItemHandler.js";
 import FormatterTool from "../../client/tools/formatter.js";
@@ -51,8 +58,14 @@ suite("LinterTool and FormatterTool in Restricted Mode", () => {
     const statusBar = new StatusBarItemHandler("1.0.0");
     const lintOutput = createFakeOutputChannel();
     const fmtOutput = createFakeOutputChannel();
+
+    // The extension may already be active, depending on the test file order (differs on Windows),
+    // and the tools register its commands again in their constructors, which would throw.
+    const registerCommand = commands.registerCommand;
+    commands.registerCommand = () => new Disposable(() => {});
     const linter = new LinterTool(lintOutput.channel, configService, statusBar);
     const formatter = new FormatterTool(fmtOutput.channel, configService, statusBar);
+    commands.registerCommand = registerCommand;
 
     try {
       await linter.activate(undefined);
