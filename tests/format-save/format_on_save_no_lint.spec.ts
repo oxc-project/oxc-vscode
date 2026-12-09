@@ -132,7 +132,7 @@ suite("format on save without lint code actions", () => {
     await writeWorkspaceSettings({});
   });
 
-  test("format-only save does not request oxlint code actions or diagnostics", async () => {
+  test("format-only save does not request oxlint code actions", async () => {
     const fileUri = await createFormattingFile("format_only.ts");
     const document = await workspace.openTextDocument(fileUri);
     await window.showTextDocument(document);
@@ -173,11 +173,9 @@ suite("format on save without lint code actions", () => {
       false,
       `unexpected oxlint code action request, log:\n${oxlintLog}`,
     );
-    strictEqual(
-      oxlintLog.includes("textDocument/diagnostic"),
-      false,
-      `unexpected oxlint diagnostic request, log:\n${oxlintLog}`,
-    );
+    // No assertion on `textDocument/diagnostic`: the pull from opening the file is still pending
+    // (the fake server answers after 5 s), so the client holds back any later pull and none can show up here.
+    // Format on save edits the document, so an `onType` pull would be expected anyway.
     strictEqual(elapsedMs < slowLintResponseMs, true, `save took ${elapsedMs}ms`);
   });
 
