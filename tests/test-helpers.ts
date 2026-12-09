@@ -143,13 +143,11 @@ export async function getDiagnostics(
 export async function waitForDiagnostics(
   file: string,
   workspaceDir: Uri = fixturesWorkspaceUri(),
-  timeoutMs = 5_000,
 ): Promise<Diagnostic[]> {
   const fileUri = Uri.joinPath(workspaceDir, "fixtures", file);
-  await window.showTextDocument(fileUri);
-  let diagnostics = languages.getDiagnostics(fileUri);
-  const startedAt = Date.now();
-  while (diagnostics.length === 0 && Date.now() - startedAt < timeoutMs) {
+  let diagnostics = await getDiagnosticsWithoutClose(file, workspaceDir);
+  const deadline = Date.now() + 5_000;
+  while (diagnostics.length === 0 && Date.now() < deadline) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- Polling for diagnostics is intentional.
     await sleep(100);
     diagnostics = languages.getDiagnostics(fileUri);
