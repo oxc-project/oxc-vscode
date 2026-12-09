@@ -145,6 +145,23 @@ suite("format on save without lint code actions", () => {
     edit.replace(fileUri, fullRange, `class X{foo(){return 42;}}${LE}`);
     await workspace.applyEdit(edit);
 
+    // Opening and editing the file pulls oxlint diagnostics (`onType`), and later pulls wait
+    // for the slow fake response. Wait until the server got them, so that a late one
+    // (seen on Windows CI) isn't mistaken for a pull caused by the save.
+    const deadline = Date.now() + 5_000;
+    let editLog = await readLog(oxlintLogPath);
+    while (
+      !(
+        editLog.includes("textDocument/didChange") && editLog.includes("textDocument/diagnostic")
+      ) &&
+      Date.now() < deadline
+    ) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling the fake server log is intentional.
+      await sleep(50);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling the fake server log is intentional.
+      editLog = await readLog(oxlintLogPath);
+    }
+
     await resetLog(oxlintLogPath);
     await resetLog(oxfmtLogPath);
 
