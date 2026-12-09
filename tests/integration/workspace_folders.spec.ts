@@ -1,5 +1,5 @@
 import { strictEqual } from "assert";
-import { DiagnosticSeverity, Uri, workspace } from "vscode";
+import { DiagnosticSeverity, languages, Uri, window, workspace } from "vscode";
 import {
   activateExtension,
   getDiagnostics,
@@ -31,6 +31,19 @@ suite("Workspace Folders", () => {
     });
 
     await sleep(500);
+    // DEBUG (temporary): find out whether the folder is known and whether diagnostics arrive later
+    {
+      const u = Uri.joinPath(FIXTURES_URI, "debugger", "debugger.js");
+      console.log("DEBUG folders", JSON.stringify(workspace.workspaceFolders?.map((f) => f.uri.fsPath)));
+      console.log("DEBUG getWorkspaceFolder before open", workspace.getWorkspaceFolder(u)?.uri.fsPath);
+      await window.showTextDocument(u);
+      for (let i = 0; i <= 50; i++) {
+        const d = languages.getDiagnostics(u);
+        if (i % 5 === 0 || d.length > 0) console.log("DEBUG t=" + i * 100 + "ms diags=" + d.length + " folder=" + workspace.getWorkspaceFolder(u)?.uri.fsPath);
+        if (d.length > 0) break;
+        await sleep(100);
+      }
+    }
     const thirdWorkspaceDiagnostics = await getDiagnostics(
       "debugger/debugger.js",
       Uri.joinPath(FIXTURES_URI, ".."),
