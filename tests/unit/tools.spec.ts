@@ -1,5 +1,5 @@
 import { ok, strictEqual } from "assert";
-import { EventEmitter, LogLevel, type LogOutputChannel, workspace } from "vscode";
+import { commands, EventEmitter, LogLevel, type LogOutputChannel, workspace } from "vscode";
 import { ConfigService } from "../../client/ConfigService.js";
 import StatusBarItemHandler from "../../client/StatusBarItemHandler.js";
 import FormatterTool from "../../client/tools/formatter.js";
@@ -45,16 +45,24 @@ function getStatusBarText(handler: StatusBarItemHandler): string {
 suite("LinterTool and FormatterTool in Restricted Mode", () => {
   test("reports Restricted Mode and keeps status bar disabled on config changes", async () => {
     const descriptor = Object.getOwnPropertyDescriptor(workspace, "isTrusted")!;
+    const registerCommand = commands.registerCommand;
     Object.defineProperty(workspace, "isTrusted", { configurable: true, get: () => false });
+    // The extension may already be active, depending on the test file order (differs on Windows),
+    // and the tools register its commands again in their constructors, which would throw.
+    commands.registerCommand = () => ({ dispose() {} });
 
-    const configService = new ConfigService();
-    const statusBar = new StatusBarItemHandler("1.0.0");
-    const lintOutput = createFakeOutputChannel();
-    const fmtOutput = createFakeOutputChannel();
-    const linter = new LinterTool(lintOutput.channel, configService, statusBar);
-    const formatter = new FormatterTool(fmtOutput.channel, configService, statusBar);
-
+    let configService: ConfigService | undefined;
+    let statusBar: StatusBarItemHandler | undefined;
+    let linter: LinterTool | undefined;
+    let formatter: FormatterTool | undefined;
     try {
+      configService = new ConfigService();
+      statusBar = new StatusBarItemHandler("1.0.0");
+      const lintOutput = createFakeOutputChannel();
+      const fmtOutput = createFakeOutputChannel();
+      linter = new LinterTool(lintOutput.channel, configService, statusBar);
+      formatter = new FormatterTool(fmtOutput.channel, configService, statusBar);
+
       await linter.activate(undefined);
       await formatter.activate(undefined);
 
@@ -80,10 +88,11 @@ suite("LinterTool and FormatterTool in Restricted Mode", () => {
       ok(getTooltipValue(statusBar).includes("Restricted Mode blocks oxlint server startup."));
       ok(getTooltipValue(statusBar).includes("Restricted Mode blocks oxfmt server startup."));
     } finally {
-      linter.dispose();
-      formatter.dispose();
-      statusBar.dispose();
-      configService.dispose();
+      linter?.dispose();
+      formatter?.dispose();
+      statusBar?.dispose();
+      configService?.dispose();
+      commands.registerCommand = registerCommand;
       Object.defineProperty(workspace, "isTrusted", descriptor);
     }
   });
