@@ -55,7 +55,7 @@ suite("E2E Server Linter", () => {
 
   test("simple debugger statement", async () => {
     await loadFixture("debugger");
-    const diagnostics = await getDiagnostics("debugger.js");
+    const diagnostics = await waitForDiagnostics("debugger.js");
 
     strictEqual(diagnostics.length, 1);
     assert(typeof diagnostics[0].code == "object");
@@ -201,8 +201,8 @@ suite("E2E Server Linter", () => {
     await loadFixture("debugger_error", WORKSPACE_SECOND_DIR);
     await sleep(500);
 
-    const firstDiagnostics = await getDiagnostics("debugger.js", WORKSPACE_DIR);
-    const secondDiagnostics = await getDiagnostics("debugger.js", WORKSPACE_SECOND_DIR);
+    const firstDiagnostics = await waitForDiagnostics("debugger.js", WORKSPACE_DIR);
+    const secondDiagnostics = await waitForDiagnostics("debugger.js", WORKSPACE_SECOND_DIR);
 
     assert(typeof firstDiagnostics[0].code == "object");
     strictEqual(firstDiagnostics[0].code.target.authority, "oxc.rs");
@@ -290,7 +290,7 @@ suite("E2E Server Linter", () => {
     await loadFixture("changing_enable");
     await sleep(500);
 
-    const firstDiagnostics = await getDiagnostics("debugger.js");
+    const firstDiagnostics = await waitForDiagnostics("debugger.js");
     strictEqual(firstDiagnostics.length, 1);
 
     await workspace.getConfiguration("oxc").update("enable", false);
