@@ -1,5 +1,5 @@
 import { strictEqual } from "assert";
-import { DiagnosticSeverity, languages, Uri, window, workspace } from "vscode";
+import { commands, DiagnosticSeverity, languages, Uri, window, workspace } from "vscode";
 import {
   activateExtension,
   getDiagnostics,
@@ -31,23 +31,18 @@ suite("Workspace Folders", () => {
     });
 
     await sleep(500);
-    // DEBUG (temporary): find out whether the folder is known and whether diagnostics arrive later
-    {
-      const u = Uri.joinPath(FIXTURES_URI, "debugger", "debugger.js");
-      console.log("DEBUG folders", JSON.stringify(workspace.workspaceFolders?.map((f) => f.uri.fsPath)));
-      console.log("DEBUG getWorkspaceFolder before open", workspace.getWorkspaceFolder(u)?.uri.fsPath);
-      await window.showTextDocument(u);
-      for (let i = 0; i <= 50; i++) {
-        const d = languages.getDiagnostics(u);
-        if (i % 5 === 0 || d.length > 0) console.log("DEBUG t=" + i * 100 + "ms diags=" + d.length + " folder=" + workspace.getWorkspaceFolder(u)?.uri.fsPath);
-        if (d.length > 0) break;
-        await sleep(100);
-      }
+    // The diagnostics of the new folder arrive asynchronously after the file is opened,
+    // so poll for them instead of reading them right away (too early on Windows CI).
+    const thirdFileUri = Uri.joinPath(FIXTURES_URI, "debugger", "debugger.js");
+    await window.showTextDocument(thirdFileUri);
+    let thirdWorkspaceDiagnostics = languages.getDiagnostics(thirdFileUri);
+    const startedAt = Date.now();
+    while (thirdWorkspaceDiagnostics.length === 0 && Date.now() - startedAt < 5_000) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling for diagnostics is intentional.
+      await sleep(100);
+      thirdWorkspaceDiagnostics = languages.getDiagnostics(thirdFileUri);
     }
-    const thirdWorkspaceDiagnostics = await getDiagnostics(
-      "debugger/debugger.js",
-      Uri.joinPath(FIXTURES_URI, ".."),
-    );
+    await commands.executeCommand("workbench.action.closeActiveEditor");
 
     assert(typeof thirdWorkspaceDiagnostics[0].code == "object");
     strictEqual(thirdWorkspaceDiagnostics[0].code.target.authority, "oxc.rs");
