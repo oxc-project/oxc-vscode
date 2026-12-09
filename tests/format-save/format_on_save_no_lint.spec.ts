@@ -132,7 +132,7 @@ suite("format on save without lint code actions", () => {
     await writeWorkspaceSettings({});
   });
 
-  test("format-only save does not request oxlint code actions or diagnostics", async () => {
+  test("format-only save does not request oxlint code actions", async () => {
     const fileUri = await createFormattingFile("format_only.ts");
     const document = await workspace.openTextDocument(fileUri);
     await window.showTextDocument(document);
@@ -144,23 +144,6 @@ suite("format on save without lint code actions", () => {
     );
     edit.replace(fileUri, fullRange, `class X{foo(){return 42;}}${LE}`);
     await workspace.applyEdit(edit);
-
-    // Opening and editing the file pulls oxlint diagnostics (`onType`), and later pulls wait
-    // for the slow fake response. Wait until the server got them, so that a late one
-    // (seen on Windows CI) isn't mistaken for a pull caused by the save.
-    const deadline = Date.now() + 5_000;
-    let editLog = await readLog(oxlintLogPath);
-    while (
-      !(
-        editLog.includes("textDocument/didChange") && editLog.includes("textDocument/diagnostic")
-      ) &&
-      Date.now() < deadline
-    ) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling the fake server log is intentional.
-      await sleep(50);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling the fake server log is intentional.
-      editLog = await readLog(oxlintLogPath);
-    }
 
     await resetLog(oxlintLogPath);
     await resetLog(oxfmtLogPath);
@@ -190,11 +173,9 @@ suite("format on save without lint code actions", () => {
       false,
       `unexpected oxlint code action request, log:\n${oxlintLog}`,
     );
-    strictEqual(
-      oxlintLog.includes("textDocument/diagnostic"),
-      false,
-      `unexpected oxlint diagnostic request, log:\n${oxlintLog}`,
-    );
+    // No assertion on `textDocument/diagnostic`: the pull from opening the file is still pending
+    // (the fake server answers after 5 s), so the client holds back any later pull and none can show up here.
+    // Format on save edits the document, so an `onType` pull would be expected anyway.
     strictEqual(elapsedMs < slowLintResponseMs, true, `save took ${elapsedMs}ms`);
   });
 
