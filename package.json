@@ -48,7 +48,7 @@
     "docs:update": "node scripts/vscode_docs.ts update && pnpm run fmt"
   },
   "dependencies": {
-    "vscode-languageclient": "^11.0.0"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -402,16 +402,8 @@
   "packageManager": "pnpm@12.8.1",
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": "limited",
-      "description": "The Extension will always use the Language Server shipped with the Extension.",
-      "restrictedConfigurations": [
-        "oxc.path.server",
-        "oxc.path.oxlint",
-        "oxc.path.oxfmt",
-        "oxc.path.tsgolint",
-        "oxc.path.node",
-        "oxc.useExecPath"
-      ]
+      "supported": false,
+      "description": "The extension requires workspace trust because it loads binaries, configuration files, and plugins from the workspace and executes them."
     }
   },
   "vsce": {

@@ -137,6 +137,25 @@ export async function getDiagnostics(
   return diagnostics;
 }
 
+// Diagnostics arrive asynchronously after a file is opened (slower on Windows CI),
+// so poll until there are some instead of reading them right away.
+// Use `getDiagnostics` when the file may have no diagnostics.
+export async function waitForDiagnostics(
+  file: string,
+  workspaceDir: Uri = fixturesWorkspaceUri(),
+): Promise<Diagnostic[]> {
+  const fileUri = Uri.joinPath(workspaceDir, "fixtures", file);
+  let diagnostics = await getDiagnosticsWithoutClose(file, workspaceDir);
+  const deadline = Date.now() + 5_000;
+  while (diagnostics.length === 0 && Date.now() < deadline) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- Polling for diagnostics is intentional.
+    await sleep(100);
+    diagnostics = languages.getDiagnostics(fileUri);
+  }
+  await commands.executeCommand("workbench.action.closeActiveEditor");
+  return diagnostics;
+}
+
 export async function getDiagnosticsWithoutClose(
   file: string,
   workspaceDir: Uri = fixturesWorkspaceUri(),

@@ -303,4 +303,20 @@ suite("ConfigService", () => {
       await deleteWorkspaceFolderFileUri("./relative/oxlint");
     });
   });
+
+  suite("untrusted workspace", () => {
+    test("returns undefined for both server binaries when untrusted", async () => {
+      const service = new ConfigService();
+      const descriptor = Object.getOwnPropertyDescriptor(workspace, "isTrusted")!;
+      Object.defineProperty(workspace, "isTrusted", { configurable: true, get: () => false });
+
+      try {
+        strictEqual(await service.getOxlintServerBinPath(), undefined);
+        strictEqual(await service.getOxfmtServerBinPath(), undefined);
+      } finally {
+        Object.defineProperty(workspace, "isTrusted", descriptor);
+        service.dispose();
+      }
+    });
+  });
 });

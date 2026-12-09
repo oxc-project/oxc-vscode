@@ -22,6 +22,8 @@ import {
 const LE = process.platform === "win32" ? "\r\n" : "\n";
 const slowLintResponseMs = 5_000;
 const settingsApplyTimeoutMs = 3_000;
+const formatOnSaveReadyTimeoutMs = 20_000;
+const formattedContent = `class X {${LE}  foo() {${LE}    return 42;${LE}  }${LE}}${LE}`;
 
 const oxlintLogPath = join(WORKSPACE_DIR.fsPath, ".fake-lsp-logs", "oxlint.log");
 const oxfmtLogPath = join(WORKSPACE_DIR.fsPath, ".fake-lsp-logs", "oxfmt.log");
@@ -78,10 +80,42 @@ async function createFormattingFile(fileName: string): Promise<Uri> {
   return fileUri;
 }
 
+// VS Code registers its format-on-save participant only once the workbench is restored,
+// which can happen after the extension is activated (VS Code 1.148+ on slow CI).
+// Until then saves skip formatting, so wait until a save actually formats.
+// Remove once https://github.com/microsoft/vscode/issues/349541 is fixed.
+async function waitForFormatOnSave(): Promise<void> {
+  const fileUri = await createFormattingFile("warmup.ts");
+  const document = await workspace.openTextDocument(fileUri);
+  await window.showTextDocument(document);
+
+  const saveFormats = async (): Promise<boolean> => {
+    // Prepend a space so the document is dirty and the save runs participants.
+    const edit = new WorkspaceEdit();
+    edit.insert(fileUri, new Position(0, 0), " ");
+    await workspace.applyEdit(edit);
+    await document.save();
+    return document.getText() === formattedContent;
+  };
+
+  const startedAt = Date.now();
+  // oxlint-disable-next-line eslint/no-await-in-loop -- Polling until VS Code is ready is intentional.
+  while (!(await saveFormats()) && Date.now() - startedAt < formatOnSaveReadyTimeoutMs) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- Polling until VS Code is ready is intentional.
+    await sleep(100);
+  }
+
+  const formatted = document.getText() === formattedContent;
+  await deleteFixtures();
+  strictEqual(formatted, true, "format on save did not become ready");
+}
+
 suite("format on save without lint code actions", () => {
-  suiteSetup(async () => {
+  suiteSetup(async function () {
+    this.timeout(formatOnSaveReadyTimeoutMs + 10_000);
     await writeFormatOnlySettings();
     await activateExtension(false);
+    await waitForFormatOnSave();
   });
 
   setup(async () => {
@@ -122,7 +156,7 @@ suite("format on save without lint code actions", () => {
     const content = await workspace.fs.readFile(fileUri);
     strictEqual(
       content.toString(),
-      `class X {${LE}  foo() {${LE}    return 42;${LE}  }${LE}}${LE}`,
+      formattedContent,
       `unexpected saved content:\n${content.toString()}`,
     );
 

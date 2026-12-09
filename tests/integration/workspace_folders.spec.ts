@@ -2,10 +2,10 @@ import { strictEqual } from "assert";
 import { DiagnosticSeverity, Uri, workspace } from "vscode";
 import {
   activateExtension,
-  getDiagnostics,
   loadFixture,
   sleep,
   testMultiFolderMode,
+  waitForDiagnostics,
   WORKSPACE_DIR,
 } from "../test-helpers";
 import assert = require("assert");
@@ -19,7 +19,7 @@ const FIXTURES_URI = Uri.joinPath(WORKSPACE_DIR, "..", "..", "fixtures");
 suite("Workspace Folders", () => {
   testMultiFolderMode("shows diagnostics to newly adding folder", async () => {
     await loadFixture("debugger");
-    const folderDiagnostics = await getDiagnostics("debugger.js");
+    const folderDiagnostics = await waitForDiagnostics("debugger.js");
 
     assert(typeof folderDiagnostics[0].code == "object");
     strictEqual(folderDiagnostics[0].code.target.authority, "oxc.rs");
@@ -31,7 +31,7 @@ suite("Workspace Folders", () => {
     });
 
     await sleep(500);
-    const thirdWorkspaceDiagnostics = await getDiagnostics(
+    const thirdWorkspaceDiagnostics = await waitForDiagnostics(
       "debugger/debugger.js",
       Uri.joinPath(FIXTURES_URI, ".."),
     );

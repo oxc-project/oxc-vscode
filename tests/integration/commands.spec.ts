@@ -118,7 +118,9 @@ suite("commands", () => {
     }
     const edit = new WorkspaceEdit();
     edit.createFile(fileUri, {
-      contents: Buffer.from("/* 😊 */if (foo == NaN) {}"),
+      // `no-unused-labels` has a safe fix, which `oxc.fixAll` applies by default.
+      // The emoji checks the offsets after a multi-byte character.
+      contents: Buffer.from("/* 😊 */label: for (;;) { break; }"),
       overwrite: true,
     });
 
@@ -131,6 +133,6 @@ suite("commands", () => {
 
     const content = await workspace.fs.readFile(fileUri);
 
-    strictEqual(content.toString(), "/* 😊 */if (isNaN(foo)) {}");
+    strictEqual(content.toString(), "/* 😊 */for (;;) { break; }");
   });
 });
