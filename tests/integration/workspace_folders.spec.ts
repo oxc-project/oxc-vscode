@@ -1,11 +1,12 @@
 import { strictEqual } from "assert";
-import { commands, DiagnosticSeverity, languages, Uri, window, workspace } from "vscode";
+import { DiagnosticSeverity, Uri, workspace } from "vscode";
 import {
   activateExtension,
   getDiagnostics,
   loadFixture,
   sleep,
   testMultiFolderMode,
+  waitForDiagnostics,
   WORKSPACE_DIR,
 } from "../test-helpers";
 import assert = require("assert");
@@ -31,18 +32,10 @@ suite("Workspace Folders", () => {
     });
 
     await sleep(500);
-    // The diagnostics of the new folder arrive asynchronously after the file is opened,
-    // so poll for them instead of reading them right away (too early on Windows CI).
-    const thirdFileUri = Uri.joinPath(FIXTURES_URI, "debugger", "debugger.js");
-    await window.showTextDocument(thirdFileUri);
-    let thirdWorkspaceDiagnostics = languages.getDiagnostics(thirdFileUri);
-    const startedAt = Date.now();
-    while (thirdWorkspaceDiagnostics.length === 0 && Date.now() - startedAt < 5_000) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- Polling for diagnostics is intentional.
-      await sleep(100);
-      thirdWorkspaceDiagnostics = languages.getDiagnostics(thirdFileUri);
-    }
-    await commands.executeCommand("workbench.action.closeActiveEditor");
+    const thirdWorkspaceDiagnostics = await waitForDiagnostics(
+      "debugger/debugger.js",
+      Uri.joinPath(FIXTURES_URI, ".."),
+    );
 
     assert(typeof thirdWorkspaceDiagnostics[0].code == "object");
     strictEqual(thirdWorkspaceDiagnostics[0].code.target.authority, "oxc.rs");

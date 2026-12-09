@@ -22,6 +22,7 @@ import {
   testMultiFolderMode,
   testSingleFolderMode,
   waitForDiagnosticChange,
+  waitForDiagnostics,
   WORKSPACE_DIR,
   WORKSPACE_SECOND_DIR,
   writeToFixtureFile,
@@ -85,7 +86,7 @@ suite("E2E Server Linter", () => {
   ]) {
     testSingleFolderMode(`file extension ${ext}`, async () => {
       await loadFixture("file_extensions");
-      const diagnostics = await getDiagnostics(`debugger.${ext}`);
+      const diagnostics = await waitForDiagnostics(`debugger.${ext}`);
 
       strictEqual(diagnostics.length, 1);
       assert(typeof diagnostics[0].code == "object");
