@@ -11,6 +11,7 @@ export type BinarySearchResult = {
   loader: "node" | "native";
   yarnPnpLoaderPath?: string; // only set if loader is 'node' and found via Yarn PnP
   args?: string[]; // extra args before `--lsp`, e.g. `vp lint`
+  cwd?: string; // working directory of the server process, defaults to the first workspace folder
 };
 
 /** No bundled server is available to run safely in Restricted Mode. */
@@ -94,9 +95,12 @@ export function clearWorkspacePackageJsonNodeModulesCache(): void {
 /**
  * Search for the binary in all workspaces' node_modules/.bin directories.
  * If multiple workspaces contain the binary, the first one found is returned.
+ * With `vitePlusCommand`, `vite-plus` in the workspace subfolders is used when the binary is found
+ * nowhere else, and the `node_modules/.bin` directories next to it are not searched.
  */
 export async function searchProjectNodeModulesBin(
   binaryName: string,
+  vitePlusCommand?: "lint" | "fmt",
 ): Promise<BinarySearchResult | undefined> {
   if (!workspace.isTrusted) {
     return undefined;
@@ -113,7 +117,14 @@ export async function searchProjectNodeModulesBin(
 
   // fallback to searching for package.json in workspace subfolders (monorepo support)
   const packageJsonNodeModules = await getWorkspacePackageJsonNodeModules();
-  const result2 = await searchNodeModulesDefaultBinPath(binaryName, packageJsonNodeModules);
+  const nestedVitePlusBins = vitePlusCommand ? await searchNestedVitePlusBins(vitePlusCommand) : [];
+  // `vite-plus` depends on `oxlint` and `oxfmt`, so npm probably also links their binaries into the
+  // `node_modules/.bin` next to it (not tried with npm). Those are left to `vp`, which reads `vite.config.*`.
+  const vitePlusDirs = new Set(nestedVitePlusBins.map((bin) => bin.cwd));
+  const result2 = await searchNodeModulesDefaultBinPath(
+    binaryName,
+    packageJsonNodeModules.filter((nodeModules) => !vitePlusDirs.has(path.dirname(nodeModules))),
+  );
   if (result2) {
     return result2;
   }
@@ -128,6 +139,8 @@ export async function searchProjectNodeModulesBin(
     );
     return { path: resolvedPath, loader: "node" };
   } catch {}
+
+  return nestedVitePlusBins[0];
 }
 
 /**
@@ -150,6 +163,86 @@ export function searchVitePlusBin(
     );
     return { path: vpPath, loader: "node", args: [command] };
   } catch {}
+}
+
+function isInsideFolder(folder: string, dir: string): boolean {
+  const relative = path.relative(folder, dir);
+  // A directory such as `..cache` inside the folder also starts with `..`.
+  return !(relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative));
+}
+
+/**
+ * Sorts the directories by the workspace folder that contains them (in the order of `folders`),
+ * then by the depth from that folder, then by path.
+ * `workspace.findFiles` returns the files in no particular order, and the depth of an absolute path
+ * would depend on where each workspace folder is on the disk.
+ * @internal exported for testing
+ */
+export function sortByWorkspaceFolderAndDepth(dirs: string[], folders: string[]): string[] {
+  const keyedDirs = dirs.map((dir) => {
+    const folderIndex = folders.findIndex((folder) => isInsideFolder(folder, dir));
+    const relative = folderIndex === -1 ? dir : path.relative(folders[folderIndex], dir);
+    return {
+      dir,
+      folderIndex: folderIndex === -1 ? folders.length : folderIndex,
+      depth: relative.split(path.sep).length,
+    };
+  });
+  keyedDirs.sort(
+    (a, b) =>
+      a.folderIndex - b.folderIndex ||
+      a.depth - b.depth ||
+      (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0),
+  );
+  return keyedDirs.map(({ dir }) => dir);
+}
+
+/**
+ * Search for `vite-plus` installed next to the package.json files in the workspace subfolders,
+ * like the monorepo fallback of `searchProjectNodeModulesBin`.
+ * Without this, that fallback finds no `oxlint` or `oxfmt` with pnpm, which links only the bins of
+ * direct dependencies into `node_modules/.bin`, or runs them without `vite.config.*`.
+ * Returns one result per directory, in the order of `sortByWorkspaceFolderAndDepth`.
+ */
+export async function searchNestedVitePlusBins(
+  command: "lint" | "fmt",
+): Promise<BinarySearchResult[]> {
+  if (!workspace.isTrusted) {
+    return [];
+  }
+
+  const packageJsonDirs = sortByWorkspaceFolderAndDepth(
+    (await getWorkspacePackageJsonNodeModules()).map((nodeModules) => path.dirname(nodeModules)),
+    (workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+  );
+  // Only each directory's own `node_modules` is checked. `require.resolve` would also find a
+  // `vite-plus` hoisted to a parent directory, and `vp` would then run in a package without it.
+  const vitePlusPackageJsons = packageJsonDirs.map((dir) =>
+    path.join(dir, "node_modules", "vite-plus", "package.json"),
+  );
+  const hasVitePlus = await Promise.all(
+    vitePlusPackageJsons.map(async (packageJson) => {
+      try {
+        await workspace.fs.stat(Uri.file(packageJson));
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return packageJsonDirs.flatMap((dir, index): BinarySearchResult[] => {
+    if (!hasVitePlus[index]) {
+      return [];
+    }
+    try {
+      const vpPath = replaceTargetFromMainToBin(vitePlusPackageJsons[index], "vp");
+      // `vp` exits with "Package not found in workspace" when started outside a package.
+      return [{ path: vpPath, loader: "node", args: [command], cwd: dir }];
+    } catch {
+      // A broken install (e.g. without the `vp` bin) is skipped, and its `node_modules/.bin` is searched.
+      return [];
+    }
+  });
 }
 
 interface PnpApi {

@@ -123,6 +123,7 @@ export async function runExecutable(
         command: nodeCommand,
         args: [...pnpArgs, binary.path, ...lspArgs],
         options: {
+          cwd: binary.cwd,
           env: serverEnv,
         },
       }
@@ -137,6 +138,7 @@ export async function runExecutable(
           // The npm bin script is a shell script that points to the actual binary.
           // Security: We validated the user defined binary path in `configService.searchBinaryPath()`.
           shell: isWindows,
+          cwd: binary.cwd,
           env: serverEnv,
         },
       };

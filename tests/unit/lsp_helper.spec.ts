@@ -152,6 +152,41 @@ suite("runExecutable", () => {
     strictEqual(result.args?.[2], "--lsp");
   });
 
+  test("should pass the working directory when provided", async () => {
+    const result = await runExecutable({
+      path: "/path/to/packages/app/node_modules/vite-plus/bin/vp",
+      loader: "node",
+      args: ["lint"],
+      cwd: "/path/to/packages/app",
+    });
+
+    strictEqual(result.options?.cwd, "/path/to/packages/app");
+  });
+
+  test("should pass the working directory for binary executables when provided", async () => {
+    const result = await runExecutable({
+      path: "/path/to/packages/app/oxc-language-server",
+      loader: "native",
+      cwd: "/path/to/packages/app",
+    });
+
+    strictEqual(result.options?.cwd, "/path/to/packages/app");
+  });
+
+  test("should leave the working directory unset by default", async () => {
+    const nodeResult = await runExecutable({
+      path: "/path/to/server.js",
+      loader: "node",
+    });
+    const nativeResult = await runExecutable({
+      path: "/path/to/oxc-language-server",
+      loader: "native",
+    });
+
+    strictEqual(nodeResult.options?.cwd, undefined);
+    strictEqual(nativeResult.options?.cwd, undefined);
+  });
+
   test("should set yarn PnP loader path when provided", async () => {
     const result = await runExecutable({
       path: "/path/to/server.js",

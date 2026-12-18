@@ -357,7 +357,9 @@ export default class FormatterTool implements ToolInterface {
       return Promise.resolve();
     }
 
-    this.outputChannel.info(`Using server binary at: ${binary?.path}`);
+    this.outputChannel.info(
+      `Using server binary at: ${binary?.path}${binary?.cwd ? ` (cwd: ${binary.cwd})` : ""}`,
+    );
 
     const run: Executable = await runExecutable(
       binary,
