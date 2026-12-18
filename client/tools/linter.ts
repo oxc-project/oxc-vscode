@@ -259,7 +259,9 @@ export default class LinterTool implements ToolInterface {
       debug: run,
     };
 
-    this.outputChannel.info(`Using server binary at: ${binary?.path}`);
+    this.outputChannel.info(
+      `Using server binary at: ${binary?.path}${binary?.cwd ? ` (cwd: ${binary.cwd})` : ""}`,
+    );
 
     // see https://github.com/oxc-project/oxc/blob/9b475ad05b750f99762d63094174be6f6fc3c0eb/crates/oxc_linter/src/loader/partial_loader/mod.rs#L17-L20
     const supportedExtensions = [

@@ -138,9 +138,10 @@ export class ConfigService implements IDisposable {
       return searchSettingsBin(defaultBinaryName, settingsBinary);
     }
 
+    const vitePlusCommand = defaultBinaryName === "oxlint" ? "lint" : "fmt";
     return (
-      searchVitePlusBin(defaultBinaryName === "oxlint" ? "lint" : "fmt") ??
-      (await searchProjectNodeModulesBin(defaultBinaryName)) ??
+      searchVitePlusBin(vitePlusCommand) ??
+      (await searchProjectNodeModulesBin(defaultBinaryName, vitePlusCommand)) ??
       (await searchYarnPnpBin(defaultBinaryName)) ??
       (await searchGlobalNodeModulesBin(defaultBinaryName)) ??
       (await searchEnvPath(defaultBinaryName))

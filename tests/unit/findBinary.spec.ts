@@ -18,13 +18,22 @@ import {
   replaceTargetFromMainToBin,
   searchGlobalNodeModulesBin,
   searchEnvPath,
+  searchNestedVitePlusBins,
   searchProjectNodeModulesBin,
   searchSettingsBin,
   searchVitePlusBin,
   searchYarnPnpBin,
+  sortByWorkspaceFolderAndDepth,
 } from "../../client/findBinary";
 import { getShellEnv } from "../../client/getShellEnv";
-import { WORKSPACE_FOLDER, WORKSPACE_SECOND_FOLDER } from "../test-helpers.js";
+import {
+  installFakeVitePlus,
+  stubTemporaryWorkspace,
+  TemporaryWorkspace,
+  toFsPath,
+  WORKSPACE_FOLDER,
+  WORKSPACE_SECOND_FOLDER,
+} from "../test-helpers.js";
 
 const globalBinaryName = "global-node-modules-search-test-binary";
 
@@ -168,18 +177,6 @@ suite("findBinary", () => {
   suite("searchVitePlusBin", () => {
     let tmpDir: string;
 
-    const installVitePlus = (dir: string) => {
-      const pkgDir = path.join(dir, "node_modules", "vite-plus");
-      mkdirSync(path.join(pkgDir, "bin"), { recursive: true });
-      writeFileSync(
-        path.join(pkgDir, "package.json"),
-        JSON.stringify({ name: "vite-plus", main: "index.js", bin: { vp: "./bin/vp" } }),
-      );
-      writeFileSync(path.join(pkgDir, "index.js"), "");
-      writeFileSync(path.join(pkgDir, "bin", "vp"), "");
-      return path.join(pkgDir, "bin", "vp");
-    };
-
     setup(() => {
       // `require.resolve` returns real paths, e.g. `/private/var` for `/var` on macOS.
       tmpDir = realpathSync(mkdtempSync(path.join(tmpdir(), "test-vite-plus-")));
@@ -190,7 +187,7 @@ suite("findBinary", () => {
     });
 
     test("should find vp installed in the workspace folder", () => {
-      const vpPath = installVitePlus(tmpDir);
+      const vpPath = installFakeVitePlus(tmpDir);
 
       const result = searchVitePlusBin("lint", [tmpDir]);
 
@@ -200,7 +197,7 @@ suite("findBinary", () => {
     });
 
     test("should find vp hoisted to an ancestor", () => {
-      const vpPath = installVitePlus(tmpDir);
+      const vpPath = installFakeVitePlus(tmpDir);
       const pkgDir = path.join(tmpDir, "packages", "app");
       mkdirSync(pkgDir, { recursive: true });
 
@@ -212,7 +209,7 @@ suite("findBinary", () => {
     });
 
     test("should return undefined when the workspace is not trusted", () => {
-      installVitePlus(tmpDir);
+      installFakeVitePlus(tmpDir);
       const descriptor = Object.getOwnPropertyDescriptor(workspace, "isTrusted")!;
       Object.defineProperty(workspace, "isTrusted", { configurable: true, get: () => false });
 
@@ -221,6 +218,200 @@ suite("findBinary", () => {
       } finally {
         Object.defineProperty(workspace, "isTrusted", descriptor);
       }
+    });
+  });
+
+  suite("sortByWorkspaceFolderAndDepth", () => {
+    const root = path.resolve("/");
+
+    test("should order by workspace folder before the depth on the disk", () => {
+      const deepFolder = path.join(root, "work", "deep", "repo-a");
+      const shallowFolder = path.join(root, "b");
+      const dirs = [path.join(shallowFolder, "sub"), path.join(deepFolder, "packages", "x")];
+
+      deepStrictEqual(sortByWorkspaceFolderAndDepth(dirs, [deepFolder, shallowFolder]), [
+        path.join(deepFolder, "packages", "x"),
+        path.join(shallowFolder, "sub"),
+      ]);
+    });
+
+    test("should order by depth from the workspace folder", () => {
+      const folder = path.join(root, "repo");
+      const dirs = [path.join(folder, "a", "deep"), path.join(folder, "z"), folder];
+
+      deepStrictEqual(sortByWorkspaceFolderAndDepth(dirs, [folder]), [
+        folder,
+        path.join(folder, "z"),
+        path.join(folder, "a", "deep"),
+      ]);
+    });
+
+    test("should order by path at the same depth", () => {
+      const folder = path.join(root, "repo");
+      const dirs = [path.join(folder, "b"), path.join(folder, "a")];
+
+      deepStrictEqual(sortByWorkspaceFolderAndDepth(dirs, [folder]), [
+        path.join(folder, "a"),
+        path.join(folder, "b"),
+      ]);
+    });
+
+    test("should keep a directory whose name starts with two dots inside the folder", () => {
+      const folder = path.join(root, "repo");
+      const dirs = [path.join(root, "other"), path.join(folder, "..cache", "app")];
+
+      deepStrictEqual(sortByWorkspaceFolderAndDepth(dirs, [folder]), [
+        path.join(folder, "..cache", "app"),
+        path.join(root, "other"),
+      ]);
+    });
+
+    test("should put directories on another drive outside the workspace folder", function () {
+      if (process.platform !== "win32") {
+        this.skip();
+      }
+      const folder = "C:\\repo";
+
+      deepStrictEqual(
+        sortByWorkspaceFolderAndDepth(["D:\\a", "C:\\repo\\packages\\nested\\app"], [folder]),
+        ["C:\\repo\\packages\\nested\\app", "D:\\a"],
+      );
+    });
+
+    test("should put directories outside the workspace folders last", () => {
+      const folder = path.join(root, "repo", "app");
+      const outside = path.join(root, "repo");
+      const dirs = [outside, path.join(folder, "a", "b")];
+
+      deepStrictEqual(sortByWorkspaceFolderAndDepth(dirs, [folder]), [
+        path.join(folder, "a", "b"),
+        outside,
+      ]);
+    });
+  });
+
+  suite("searchNestedVitePlusBins", () => {
+    let tmp: TemporaryWorkspace;
+
+    /** Creates a package.json in `packageDir`, optionally with vite-plus, and returns the `vp` path. */
+    const createNestedPackage = (packageDir: string, withVitePlus: boolean) => {
+      tmp.createPackage(packageDir);
+      return withVitePlus ? installFakeVitePlus(packageDir) : undefined;
+    };
+
+    setup(() => {
+      tmp = stubTemporaryWorkspace();
+    });
+
+    teardown(() => {
+      tmp.dispose();
+    });
+
+    test("should find vp installed next to a nested package.json", async () => {
+      const packageDir = path.join(tmp.root, "packages", "vite-plus-app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+
+      const [result] = await searchNestedVitePlusBins("fmt");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.loader, "node");
+      deepStrictEqual(result?.args, ["fmt"]);
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
+    test("should skip nested packages without vite-plus", async () => {
+      createNestedPackage(path.join(tmp.root, "packages", "app"), false);
+      const packageDir = path.join(tmp.root, "packages", "vite-plus-app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+
+      const [result] = await searchNestedVitePlusBins("lint");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
+    test("should prefer the shallowest nested package even when it is found last", async () => {
+      createNestedPackage(path.join(tmp.root, "packages", "a", "deep-vite-plus-app"), true);
+      const packageDir = path.join(tmp.root, "packages", "z-vite-plus-app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+
+      const [result] = await searchNestedVitePlusBins("lint");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
+    test("should try the next nested package when vite-plus has no vp bin", async () => {
+      const brokenPackageDir = path.join(tmp.root, "packages", "broken-vite-plus-app");
+      createNestedPackage(brokenPackageDir, true);
+      writeFileSync(
+        path.join(brokenPackageDir, "node_modules", "vite-plus", "package.json"),
+        JSON.stringify({ name: "vite-plus", main: "index.js" }),
+      );
+      const packageDir = path.join(tmp.root, "packages", "nested", "vite-plus-app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+
+      const [result] = await searchNestedVitePlusBins("lint");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
+    test("should not use vite-plus hoisted above a nested package without its own", async () => {
+      installFakeVitePlus(path.join(tmp.root, "packages"));
+      createNestedPackage(path.join(tmp.root, "packages", "app"), false);
+
+      deepStrictEqual(await searchNestedVitePlusBins("lint"), []);
+    });
+
+    test("should use the nested package's own vite-plus even when it has no main file", async () => {
+      // `require.resolve` skips such a package and would find the hoisted one instead.
+      installFakeVitePlus(path.join(tmp.root, "packages"));
+      const packageDir = path.join(tmp.root, "packages", "app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+      const vitePlusDir = path.join(packageDir, "node_modules", "vite-plus");
+      rmSync(path.join(vitePlusDir, "index.js"));
+      writeFileSync(
+        path.join(vitePlusDir, "package.json"),
+        JSON.stringify({ name: "vite-plus", bin: { vp: "./bin/vp" } }),
+      );
+
+      const [result] = await searchNestedVitePlusBins("lint");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
+    test("should skip a vite-plus directory without package.json", async () => {
+      // Walking up from the missing package.json would reach the package's own string `bin`.
+      const packageDir = path.join(tmp.root, "packages", "app");
+      tmp.createPackage(packageDir);
+      writeFileSync(
+        path.join(packageDir, "package.json"),
+        JSON.stringify({ name: "app", bin: "./cli.js" }),
+      );
+      mkdirSync(path.join(packageDir, "node_modules", "vite-plus"), { recursive: true });
+
+      deepStrictEqual(await searchNestedVitePlusBins("lint"), []);
+    });
+
+    test("should not scan the workspace when it is not trusted", async () => {
+      createNestedPackage(path.join(tmp.root, "packages", "vite-plus-app"), true);
+      const trustDescriptor = Object.getOwnPropertyDescriptor(workspace, "isTrusted")!;
+      Object.defineProperty(workspace, "isTrusted", { configurable: true, get: () => false });
+
+      try {
+        deepStrictEqual(await searchNestedVitePlusBins("lint"), []);
+        strictEqual(tmp.findFilesCalls(), 0);
+      } finally {
+        Object.defineProperty(workspace, "isTrusted", trustDescriptor);
+      }
+    });
+
+    test("should return no results when no nested package has vite-plus", async () => {
+      createNestedPackage(path.join(tmp.root, "packages", "app"), false);
+
+      deepStrictEqual(await searchNestedVitePlusBins("lint"), []);
     });
   });
 
