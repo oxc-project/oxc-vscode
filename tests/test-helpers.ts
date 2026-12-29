@@ -10,7 +10,10 @@ import {
   WorkspaceEdit,
   WorkspaceFolder,
 } from "vscode";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path = require("path");
+import { clearWorkspacePackageJsonNodeModulesCache } from "../client/findBinary";
 
 type OxlintConfigPlugins = string[];
 type OxlintConfigCategories = Record<string, unknown>;
@@ -98,6 +101,83 @@ export async function createOxlintConfiguration(configuration: OxlintConfig): Pr
 
 export async function deleteOxlintConfiguration(): Promise<void> {
   await workspace.fs.delete(rootOxlintConfigUri, { useTrash: false });
+}
+
+/** Installs a fake package into `<dir>/node_modules` and returns the path of its `binName` bin. */
+export function installFakePackage(dir: string, name: string, binName: string): string {
+  const pkgDir = path.join(dir, "node_modules", name);
+  mkdirSync(path.join(pkgDir, "bin"), { recursive: true });
+  writeFileSync(
+    path.join(pkgDir, "package.json"),
+    JSON.stringify({ name, main: "index.js", bin: { [binName]: `./bin/${binName}` } }),
+  );
+  writeFileSync(path.join(pkgDir, "index.js"), "");
+  writeFileSync(path.join(pkgDir, "bin", binName), "");
+  // `require.resolve` returns real paths, e.g. `/private/var` for `/var` on macOS.
+  return realpathSync(path.join(pkgDir, "bin", binName));
+}
+
+export function installFakeVitePlus(dir: string): string {
+  return installFakePackage(dir, "vite-plus", "vp");
+}
+
+/** Paths built from `Uri.fsPath`, e.g. of `workspace.findFiles`, have a lowercase drive letter on Windows. */
+export function toFsPath(filePath: string): string {
+  return Uri.file(filePath).fsPath;
+}
+
+export type TemporaryWorkspace = {
+  /** The real path of the only workspace folder. */
+  root: string;
+  /** Creates a package.json in `dir`, which `workspace.findFiles` returns after the earlier ones. */
+  createPackage(dir: string): void;
+  findFilesCalls(): number;
+  dispose(): void;
+};
+
+/**
+ * Replaces the workspace folders with a new temporary directory outside the oxc project, where the
+ * project's own `oxlint` and `oxfmt` are not resolvable.
+ * Removing fixtures from the test workspace right after a test sometimes failed with EPERM on Windows,
+ * probably because a file watcher still held them, which a temporary directory also avoids.
+ */
+export function stubTemporaryWorkspace(): TemporaryWorkspace {
+  // Paths are compared with real paths, e.g. `/private/var` for `/var` on macOS.
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "test-workspace-")));
+  const packageDirs: string[] = [];
+  let findFilesCalls = 0;
+  const foldersDescriptor = Object.getOwnPropertyDescriptor(workspace, "workspaceFolders")!;
+  const findFilesDescriptor = Object.getOwnPropertyDescriptor(workspace, "findFiles")!;
+  Object.defineProperty(workspace, "workspaceFolders", {
+    configurable: true,
+    get: () => [{ uri: Uri.file(root), name: path.basename(root), index: 0 }],
+  });
+  Object.defineProperty(workspace, "findFiles", {
+    configurable: true,
+    value: async () => {
+      findFilesCalls += 1;
+      return packageDirs.map((dir) => Uri.file(path.join(dir, "package.json")));
+    },
+  });
+  clearWorkspacePackageJsonNodeModulesCache();
+
+  return {
+    root,
+    createPackage(dir) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: path.basename(dir) }));
+      packageDirs.push(dir);
+    },
+    findFilesCalls: () => findFilesCalls,
+    dispose() {
+      Object.defineProperty(workspace, "workspaceFolders", foldersDescriptor);
+      Object.defineProperty(workspace, "findFiles", findFilesDescriptor);
+      clearWorkspacePackageJsonNodeModulesCache();
+      // On Windows, removing it right after a test can fail with EPERM, probably because another
+      // process (e.g. a virus scanner) still has a file open.
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    },
+  };
 }
 
 // in multi folder setup we want to load the fixtures into the second folder.

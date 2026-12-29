@@ -2,6 +2,7 @@ import { strictEqual } from "assert";
 import { runExecutable } from "../../client/tools/lsp_helper";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { WORKSPACE_FOLDER } from "../test-helpers.js";
 
 suite("runExecutable", () => {
   const originalPlatform = process.platform;
@@ -115,6 +116,46 @@ suite("runExecutable", () => {
     strictEqual(result.args?.[1], "--lsp");
   });
 
+  test("should resolve relative setting paths against the first workspace folder", async () => {
+    const result = await runExecutable(
+      {
+        path: "/path/to/packages/app/node_modules/vite-plus/bin/vp",
+        loader: "node",
+        args: ["lint"],
+        cwd: "/path/to/packages/app",
+      },
+      false,
+      "./tools/node",
+      "./tools/tsgolint",
+    );
+
+    const firstFolder = WORKSPACE_FOLDER.uri.fsPath;
+    strictEqual(result.command, path.join(firstFolder, "tools", "node"));
+    strictEqual(
+      result.options?.env?.OXLINT_TSGOLINT_PATH,
+      path.join(firstFolder, "tools", "tsgolint"),
+    );
+  });
+
+  test("should not change PATH for a relative node path", async () => {
+    const binary = { path: "/path/to/server.js", loader: "node" } as const;
+
+    const withoutNodePath = await runExecutable(binary);
+    const withRelativeNodePath = await runExecutable(binary, false, "./tools/node");
+
+    strictEqual(withRelativeNodePath.options?.env?.PATH, withoutNodePath.options?.env?.PATH);
+  });
+
+  test("should look up a bare node name on PATH", async () => {
+    const result = await runExecutable(
+      { path: "/path/to/server.js", loader: "node" },
+      false,
+      "node24",
+    );
+
+    strictEqual(result.command, "node24");
+  });
+
   test("should use 'execPath' with ELECTRON_RUN_AS_NODE", async () => {
     const result = await runExecutable(
       {
@@ -150,6 +191,41 @@ suite("runExecutable", () => {
     strictEqual(result.args?.[0], "/path/to/node_modules/vite-plus/bin/vp");
     strictEqual(result.args?.[1], "fmt");
     strictEqual(result.args?.[2], "--lsp");
+  });
+
+  test("should pass the working directory when provided", async () => {
+    const result = await runExecutable({
+      path: "/path/to/packages/app/node_modules/vite-plus/bin/vp",
+      loader: "node",
+      args: ["lint"],
+      cwd: "/path/to/packages/app",
+    });
+
+    strictEqual(result.options?.cwd, "/path/to/packages/app");
+  });
+
+  test("should pass the working directory for binary executables when provided", async () => {
+    const result = await runExecutable({
+      path: "/path/to/packages/app/oxc-language-server",
+      loader: "native",
+      cwd: "/path/to/packages/app",
+    });
+
+    strictEqual(result.options?.cwd, "/path/to/packages/app");
+  });
+
+  test("should leave the working directory unset by default", async () => {
+    const nodeResult = await runExecutable({
+      path: "/path/to/server.js",
+      loader: "node",
+    });
+    const nativeResult = await runExecutable({
+      path: "/path/to/oxc-language-server",
+      loader: "native",
+    });
+
+    strictEqual(nodeResult.options?.cwd, undefined);
+    strictEqual(nativeResult.options?.cwd, undefined);
   });
 
   test("should set yarn PnP loader path when provided", async () => {

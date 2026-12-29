@@ -1,8 +1,16 @@
 import { deepStrictEqual, notStrictEqual, strictEqual } from "assert";
 import { workspace } from "vscode";
 import { ConfigService } from "../../client/ConfigService.js";
-import { WORKSPACE_FOLDER } from "../test-helpers.js";
-import { resolve, sep } from "node:path";
+import {
+  installFakePackage,
+  installFakeVitePlus,
+  stubTemporaryWorkspace,
+  TemporaryWorkspace,
+  toFsPath,
+  WORKSPACE_FOLDER,
+} from "../test-helpers.js";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join, resolve, sep } from "node:path";
 
 const conf = workspace.getConfiguration("oxc");
 const ENV_VARIABLE = "OXC_TEST_SETTINGS_BINARY";
@@ -301,6 +309,209 @@ suite("ConfigService", () => {
       strictEqual(relativeServer?.path, `${workspace_path}\\relative\\oxlint`);
 
       await deleteWorkspaceFolderFileUri("./relative/oxlint");
+    });
+  });
+
+  suite("nested vite-plus", () => {
+    let tmp: TemporaryWorkspace;
+    let packageDir: string;
+
+    function createFakeTools(dir: string): void {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "oxlint"), "");
+      writeFileSync(join(dir, "oxfmt"), "");
+    }
+
+    async function findServers() {
+      const service = new ConfigService();
+      try {
+        return {
+          oxlint: await service.getOxlintServerBinPath(),
+          oxfmt: await service.getOxfmtServerBinPath(),
+        };
+      } finally {
+        service.dispose();
+      }
+    }
+
+    setup(function () {
+      tmp = stubTemporaryWorkspace();
+      packageDir = join(tmp.root, "packages", "app");
+      tmp.createPackage(packageDir);
+      // e.g. these packages in `~/node_modules` or `NODE_PATH` would be found before the nested `vite-plus`.
+      const resolvable = ["vite-plus", "oxlint", "oxfmt"].some((name) => {
+        try {
+          require.resolve(name, { paths: [tmp.root] });
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (resolvable) {
+        this.skip();
+      }
+    });
+
+    teardown(() => {
+      tmp.dispose();
+    });
+
+    test("uses a nested vite-plus when no standalone tools are found", async () => {
+      const vpPath = installFakeVitePlus(packageDir);
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(vpPath));
+      deepStrictEqual(oxlint?.args, ["lint"]);
+      strictEqual(oxfmt?.path, toFsPath(vpPath));
+      deepStrictEqual(oxfmt?.args, ["fmt"]);
+      strictEqual(oxlint?.cwd, toFsPath(packageDir));
+      strictEqual(oxfmt?.cwd, toFsPath(packageDir));
+    });
+
+    test("prefers the workspace folder's vite-plus over a nested one", async () => {
+      const vpPath = installFakeVitePlus(tmp.root);
+      installFakeVitePlus(packageDir);
+      createFakeTools(join(tmp.root, "node_modules", ".bin"));
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(vpPath));
+      deepStrictEqual(oxlint?.args, ["lint"]);
+      strictEqual(oxfmt?.path, toFsPath(vpPath));
+      deepStrictEqual(oxfmt?.args, ["fmt"]);
+      strictEqual(oxlint?.cwd, toFsPath(tmp.root));
+      strictEqual(oxfmt?.cwd, toFsPath(tmp.root));
+    });
+
+    test("prefers a nested vite-plus over the standalone tools next to it", async () => {
+      // npm probably links these next to `vite-plus`, which depends on them.
+      const vpPath = installFakeVitePlus(packageDir);
+      createFakeTools(join(packageDir, "node_modules", ".bin"));
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(vpPath));
+      deepStrictEqual(oxlint?.args, ["lint"]);
+      strictEqual(oxfmt?.path, toFsPath(vpPath));
+      deepStrictEqual(oxfmt?.args, ["fmt"]);
+    });
+
+    test("prefers the first nested vite-plus over the standalone tools next to another one", async () => {
+      const vpPath = installFakeVitePlus(packageDir);
+      const otherPackageDir = join(tmp.root, "packages", "web");
+      tmp.createPackage(otherPackageDir);
+      installFakeVitePlus(otherPackageDir);
+      createFakeTools(join(otherPackageDir, "node_modules", ".bin"));
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(vpPath));
+      deepStrictEqual(oxlint?.args, ["lint"]);
+      strictEqual(oxfmt?.path, toFsPath(vpPath));
+      deepStrictEqual(oxfmt?.args, ["fmt"]);
+      strictEqual(oxlint?.cwd, toFsPath(packageDir));
+      strictEqual(oxfmt?.cwd, toFsPath(packageDir));
+    });
+
+    test("uses the standalone tools next to a broken nested vite-plus", async () => {
+      rmSync(installFakeVitePlus(packageDir));
+      const binDir = join(packageDir, "node_modules", ".bin");
+      createFakeTools(binDir);
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(join(binDir, "oxlint")));
+      strictEqual(oxlint?.args, undefined);
+      strictEqual(oxfmt?.path, toFsPath(join(binDir, "oxfmt")));
+      strictEqual(oxfmt?.args, undefined);
+    });
+
+    test("prefers a nested vite-plus over the tools on PATH", async () => {
+      const vpPath = installFakeVitePlus(packageDir);
+      const pathDir = join(tmp.root, "path-bin");
+      createFakeTools(pathDir);
+      const originalPath = process.env.PATH;
+      process.env.PATH = [pathDir, originalPath].filter(Boolean).join(delimiter);
+
+      try {
+        const { oxlint, oxfmt } = await findServers();
+
+        strictEqual(oxlint?.path, toFsPath(vpPath));
+        deepStrictEqual(oxlint?.args, ["lint"]);
+        strictEqual(oxfmt?.path, toFsPath(vpPath));
+        deepStrictEqual(oxfmt?.args, ["fmt"]);
+      } finally {
+        if (originalPath === undefined) {
+          delete process.env.PATH;
+        } else {
+          process.env.PATH = originalPath;
+        }
+      }
+    });
+
+    test("prefers the tools resolved through Yarn PnP over a nested vite-plus", async () => {
+      installFakeVitePlus(packageDir);
+      const pnpDir = join(tmp.root, "pnp");
+      const oxlintPath = installFakePackage(pnpDir, "oxlint", "oxlint");
+      const oxfmtPath = installFakePackage(pnpDir, "oxfmt", "oxfmt");
+      writeFileSync(
+        join(tmp.root, ".pnp.cjs"),
+        `module.exports = {
+          resolveRequest: (name) =>
+            require("node:path").join(__dirname, "pnp", "node_modules", name, "index.js"),
+        };`,
+      );
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(oxlintPath));
+      strictEqual(oxlint?.args, undefined);
+      strictEqual(oxfmt?.path, toFsPath(oxfmtPath));
+      strictEqual(oxfmt?.args, undefined);
+    });
+
+    test("prefers the standalone tools of another subfolder over a nested vite-plus", async () => {
+      installFakeVitePlus(packageDir);
+      // Sorted after `packages/app`, so searching one subfolder at a time would find `vite-plus` first.
+      const otherPackageDir = join(tmp.root, "packages", "web");
+      tmp.createPackage(otherPackageDir);
+      const binDir = join(otherPackageDir, "node_modules", ".bin");
+      createFakeTools(binDir);
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(join(binDir, "oxlint")));
+      strictEqual(oxlint?.args, undefined);
+      strictEqual(oxfmt?.path, toFsPath(join(binDir, "oxfmt")));
+      strictEqual(oxfmt?.args, undefined);
+    });
+
+    test("prefers the standalone tools resolved from the workspace folder over a nested vite-plus", async () => {
+      installFakeVitePlus(packageDir);
+      // Without `node_modules/.bin`, only `require.resolve` finds them, as when hoisted above the workspace folder.
+      const oxlintPath = installFakePackage(tmp.root, "oxlint", "oxlint");
+      const oxfmtPath = installFakePackage(tmp.root, "oxfmt", "oxfmt");
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(oxlintPath));
+      strictEqual(oxlint?.args, undefined);
+      strictEqual(oxfmt?.path, toFsPath(oxfmtPath));
+      strictEqual(oxfmt?.args, undefined);
+    });
+
+    test("prefers the workspace folder's standalone tools over a nested vite-plus", async () => {
+      installFakeVitePlus(packageDir);
+      const binDir = join(tmp.root, "node_modules", ".bin");
+      createFakeTools(binDir);
+
+      const { oxlint, oxfmt } = await findServers();
+
+      strictEqual(oxlint?.path, toFsPath(join(binDir, "oxlint")));
+      strictEqual(oxlint?.args, undefined);
+      strictEqual(oxfmt?.path, toFsPath(join(binDir, "oxfmt")));
+      strictEqual(oxfmt?.args, undefined);
     });
   });
 

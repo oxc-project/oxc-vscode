@@ -13,6 +13,8 @@ The extension does not bundle the Oxc tools. For the recommended setup, install 
 
 For [Vite+](https://viteplus.dev) projects, the extension runs `vp lint --lsp` and `vp fmt --lsp` from the locally installed `vite-plus` package, so the `lint` and `fmt` fields in `vite.config.*` are used. It resolves `vite-plus` from the workspace folders, like the standalone tools. Set `oxc.path.oxlint` or `oxc.path.oxfmt` to use a standalone tool instead.
 
+If neither `vite-plus` nor a standalone tool is found in the workspace folders, the extension also looks next to the `package.json` files in subfolders: first for a standalone tool in the subfolders without `vite-plus`, then for `vite-plus`. If several subfolders have `vite-plus`, only one of them is used: the shallowest one in the first workspace folder that has any. Vite+ does not search subfolders for `vite.config.*`, so also set `oxc.configPath` and `oxc.fmt.configPath` to the `vite.config.*` of that subfolder. Otherwise, linting and formatting use the default options. The file you set applies to the whole workspace folder, and nested configuration files are no longer used.
+
 See the official [Oxlint editor setup](https://oxc.rs/docs/guide/usage/linter/editors.html) and [Oxfmt editor setup](https://oxc.rs/docs/guide/usage/formatter/editors.html) guides for installation details.
 
 ## Oxlint

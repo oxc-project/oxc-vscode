@@ -62,6 +62,19 @@ export function createTraceOutputChannel(channel: LogOutputChannel): LogOutputCh
   };
 }
 
+/**
+ * Resolves a relative path from the settings against the first workspace folder, like
+ * `searchSettingsBin`. The server can run in another folder (`BinarySearchResult.cwd`), and a relative
+ * path would otherwise be looked up there.
+ */
+function resolveSettingsPath(settingsPath: string): string {
+  const firstFolder = workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!firstFolder || path.isAbsolute(settingsPath)) {
+    return settingsPath;
+  }
+  return path.join(firstFolder, settingsPath);
+}
+
 export async function runExecutable(
   binary: BinarySearchResult,
   useExecPath: boolean = false,
@@ -78,7 +91,7 @@ export async function runExecutable(
     NO_COLOR: "1",
   };
   if (tsgolintPath) {
-    serverEnv.OXLINT_TSGOLINT_PATH = tsgolintPath;
+    serverEnv.OXLINT_TSGOLINT_PATH = resolveSettingsPath(tsgolintPath);
   }
   if (suppressProgramErrors) {
     serverEnv.OXLINT_TSGOLINT_DANGEROUSLY_SUPPRESS_PROGRAM_DIAGNOSTICS = "true";
@@ -103,6 +116,12 @@ export async function runExecutable(
     serverEnv.PATH = `${nodeDir}${path.delimiter}${serverEnv.PATH ?? ""}`;
   }
 
+  // Resolved after the check above, so that a relative path still leaves `PATH` unchanged.
+  // A bare name such as `node` is looked up on `PATH`.
+  if (path.basename(nodeCommand) !== nodeCommand) {
+    nodeCommand = resolveSettingsPath(nodeCommand);
+  }
+
   const isWindows = process.platform === "win32";
 
   // In Yarn PnP environments, inject the PnP loaders so that both CJS require()
@@ -123,6 +142,7 @@ export async function runExecutable(
         command: nodeCommand,
         args: [...pnpArgs, binary.path, ...lspArgs],
         options: {
+          cwd: binary.cwd,
           env: serverEnv,
         },
       }
@@ -137,6 +157,7 @@ export async function runExecutable(
           // The npm bin script is a shell script that points to the actual binary.
           // Security: We validated the user defined binary path in `configService.searchBinaryPath()`.
           shell: isWindows,
+          cwd: binary.cwd,
           env: serverEnv,
         },
       };
